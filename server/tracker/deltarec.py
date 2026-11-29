@@ -53,7 +53,7 @@ _PID_KEY = re.compile(r'^o[0-9A-F]{2}$')
 
 # Extras whose body is one value that may itself hold ';' or ':' pairs.  Never
 # split, never carried.
-OPAQUE = ('dbg=', 'rst=', 'ir=', 'ie=', 'fc=', 'fe=', 'osp=', 'tb=', 'wt=',
+OPAQUE = ('dbg=', 'rst=', 'fc=', 'fe=', 'osp=', 'tb=', 'wt=',
           'bk=', 'ap=', 'ak=', 'ws=', 'mv=', 'acc=')
 
 # Lines of a datagram that are not records (telemetry.process_lines).

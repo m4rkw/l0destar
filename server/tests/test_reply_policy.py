@@ -9,7 +9,7 @@ from tracker import reply_policy, telemetry
 DEVICE = {'id': 1, 'imei': 'x', 'int': 3600, 'movement_alarm': 1, 'backup_int': 900,
           'gnss_backup': 1}
 SHORT = '1,3600,1'
-FULL = SHORT + ',backup=900,gb=1,gw=off,le=1,tu=-,im=0,gx=off,os=0'
+FULL = SHORT + ',backup=900,gb=1,gw=off,le=1,tu=-,gx=off,os=0'
 
 
 class Clock:

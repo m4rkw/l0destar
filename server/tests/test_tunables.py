@@ -65,13 +65,13 @@ def test_the_table_matches_the_contract():
 
 
 def test_no_tunable_set_is_tu_dash_after_le():
-    assert reply().endswith(',gw=off,le=1,tu=-,im=0,gx=off,os=0')
+    assert reply().endswith(',gw=off,le=1,tu=-,gx=off,os=0')
     assert telemetry.tunables_token({'tow_tilt_deg': None, 'obd_alerts': ''}) == '-'
 
 
 def test_some_set_are_listed_in_table_order():
     assert reply(battery_warning_mv=11900, tow_tilt_deg=8, accel_alert_priority=0).endswith(
-        ',le=1,tu=xtt:8;xap:0;xbw:11900,im=0,gx=off,os=0')
+        ',le=1,tu=xtt:8;xap:0;xbw:11900,gx=off,os=0')
     # Zero is a value, not "unset".
     assert telemetry.tunables_token({'drive_stream': 0}) == 'xds:0'
 
@@ -83,7 +83,7 @@ def test_all_set_and_the_obd_commas_become_pipes():
                      'xds:1;xdi:900;xim:0;xia:1;xic:1;xdd:60;xns:3600;xrp:20;xlw:0;xwr:-115;xws:-6;xwm:60;'
                      'xsp:1;xsr:-116;xsb:12400;xsd:40;xsm:86400;xlh:-116;xe1:1;xe2:1')
     assert ',' not in token
-    assert reply(**EVERY).endswith(',le=1,tu=' + token + ',im=0,gx=off,os=0')
+    assert reply(**EVERY).endswith(',le=1,tu=' + token + ',gx=off,os=0')
 
 
 def test_the_reply_stays_small_with_every_tunable_at_its_largest():
@@ -108,7 +108,7 @@ def test_command_switches_an_output_and_the_reply_carries_it(client, web, bearer
     assert updates(web)[-1][1] == [1, 0, 1]
     assert not [w for w in web.writes if w[0].startswith('INSERT INTO `command`')]
     assert texts(web) == ['Output EXTIO1 on', 'Output EXTIO2 off']
-    assert reply(extio1=1, extio2=0).endswith(',le=1,tu=xe1:1;xe2:0,im=0,gx=off,os=0')
+    assert reply(extio1=1, extio2=0).endswith(',le=1,tu=xe1:1;xe2:0,gx=off,os=0')
 
 
 @pytest.mark.parametrize('command', ['extio1=2', 'extio1=-1', 'extio2=on'])

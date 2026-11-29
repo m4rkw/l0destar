@@ -38,8 +38,9 @@ Downloads are served by the TLS listener (``listeners/tls.py``).  See
 import datetime
 import os
 import re
+from urllib.parse import unquote
 
-from . import assistnow, config, db, device_events, logs, notify
+from . import assistnow, config, db, device_events, install, logs, notify
 
 VERSION_RE = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,3}$')
 IMAGE_RE = re.compile(r'^l0destar-(\d{1,3}\.\d{1,3}\.\d{1,3})-\d+\.bin$')
@@ -96,6 +97,93 @@ def manifest_path(imei):
     if not imei.isdigit():
         return None
     return os.path.join(config.FW_DIR, 'manifest-%s.txt' % imei)
+
+
+def manifest_fields(imei):
+    """This device's manifest as a dict, or None if there is none to read."""
+    path = manifest_path(imei)
+    if path is None:
+        return None
+    fields = {}
+    try:
+        with open(path) as handle:
+            for line in handle:
+                key, sep, value = line.partition('=')
+                if sep:
+                    fields.setdefault(key, value.strip())
+    except (OSError, UnicodeDecodeError):
+        return None
+    return fields
+
+
+def manifest_board(imei):
+    """The board= of this device's manifest, or None."""
+    return (manifest_fields(imei) or {}).get('board')
+
+
+def install_image_problem(device, board):
+    """Why an installation could not give this device an image for `board` as
+    things stand, or None when one is published: the manifest the download
+    handler serves for it names that board, a usable version and an image that
+    is there, and that version is not withheld from the device."""
+    fields = manifest_fields(device.get('imei'))
+    if fields is None:
+        return 'no firmware is published for this device'
+    if fields.get('board') != board:
+        return 'the firmware published for this device is for %s' % (
+            fields.get('board') or 'no named board')
+    version = fields.get('version', '')
+    image = os.path.basename(fields.get('file', ''))
+    if not VERSION_RE.match(version) or not image \
+            or not os.path.isfile(os.path.join(config.FW_DIR, image)):
+        return ('the manifest published for this device has no usable version '
+                'or image file')
+    if device.get('fw_blocked') == version:
+        return ('version %s is withheld from this device after failing to boot '
+                '(publish a newer one, or clear it with fota-retry)' % version)
+    return None
+
+
+def install_image(device):
+    """The version published to this device for the board configured for it,
+    as an installation would be given it, or None: no board configured, nothing
+    usable published for it, or that version withheld from the device."""
+    board = device.get('board_config')
+    if not board or install_image_problem(device, board) is not None:
+        return None
+    return (manifest_fields(device.get('imei')) or {}).get('version')
+
+
+def install_version(device):
+    """The version a unit in installation mode can install for the board
+    configured for it, or None."""
+    return install_image(device) if device.get('install_mode') else None
+
+
+def install_withheld(device, board):
+    """The firmware published for `board` is the version this device failed to
+    boot."""
+    fields = manifest_fields(device.get('imei')) or {}
+    return bool(fields.get('board') == board and device.get('fw_blocked')
+                and fields.get('version') == device.get('fw_blocked'))
+
+
+def install_offered(imei, board, database=None):
+    """Whether a unit in installation mode asking for the image of `board` is
+    given its manifest: that is the board configured for it, and the manifest
+    published for it is for that board."""
+    imei = str(imei or '')
+    if not imei.isdigit():
+        return False
+    database = database or db.tls
+    try:
+        device = database.one(
+            'SELECT `install_mode`, `board_config` FROM `device` '
+            'WHERE `imei` = %s', (imei,))
+    except Exception:
+        logs.tls.exception('install lookup failed for %s', imei)
+        return False
+    return install.serves(device, board, manifest_board(imei))
 
 
 def latest_version(imei):
@@ -478,6 +566,18 @@ def serve_http(conn, ip, first_bytes, log=None):
                 continue
 
             per_device = manifest_path(req_imei)
+            # board= is a unit in installation mode asking for the image of the
+            # board configured for it: that one or nothing.
+            wanted = unquote(_query_param(query, 'board'))
+            if per_device is not None and wanted \
+                    and not install_offered(req_imei, wanted):
+                log.info('fw http: %s %s from %s -> 404 (no image for the '
+                         'configured board)', method, target, ip)
+                _respond(conn, '404 Not Found', b'not found\n', 'text/plain',
+                         keep=keep, head_only=head_only)
+                if not keep:
+                    return
+                continue
             if per_device is None:
                 log.info('fw http: %s %s from %s -> 404 (no usable imei)',
                          method, target, ip)

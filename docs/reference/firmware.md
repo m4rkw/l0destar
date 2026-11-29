@@ -385,6 +385,7 @@ Set `APP_TRACCAR` to report to a [Traccar](https://www.traccar.org) server with 
 | `APP_FOTA_MANIFEST_TIMEOUT_S` | int | `30` | Manifest request timeout |
 | `APP_FOTA_DOWNLOAD_TIMEOUT_S` | int | `1200` | Limit on one update check's download, every attempt included |
 | `APP_FOTA_FRAGMENT_SIZE` | int | `0` | Range request size handed to the download library; `0` asks for one continuous response. `FOTA.md` notes that over the modem's TLS the image arrives in 2KB ranges regardless |
+| `APP_INSTALL_MODE` | bool | `y` | [Installation mode](device-settings.md#installation-mode), for changing a unit's carrier board: all hardware off and a one-hour sleep with no wake source; after a power-on reset in the mode, only the modem is brought up and the configured board's firmware is looked for every minute (a failed download is retried after 1 to 30 minutes, doubling). Kept in TF-M internal trusted storage. Not with `APP_TRACCAR` or without `APP_FOTA`. An inhibited build can be put in the mode but never updates |
 
 ### Intervals and timeouts
 

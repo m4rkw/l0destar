@@ -20,8 +20,8 @@ import re
 
 from flask import Blueprint, redirect, request
 
-from .. import (config, db, deadreckon, device_events, interval_schedule, notify,
-                obd, telemetry)
+from .. import (config, db, deadreckon, device_events, firmware, install,
+                interval_schedule, notify, obd, telemetry)
 from . import audit, devices, error, ok, unauthorised
 from .auth import current_user, login_required
 
@@ -498,8 +498,12 @@ def get_config():
     # What the unit reported it was built with, and the value in use (the
     # override if set, else the built value, else null).
     result['tunables_built'] = telemetry.tunables_built(device)
-    (result['install_mode'], result['install_report'],
-     result['install_enable']) = telemetry.install_state(device)
+    # The board the unit reports and the one configured for it, and where an
+    # installation stands (install.py).
+    result['board'] = device.get('board')
+    result.update(install.state(device))
+    # The version published for the configured board, null if none.
+    result['install_image'] = firmware.install_image(device)
     result['tunables'] = telemetry.tunables_effective(device)
     # The PIDs the unit captures (a list), whether that is the default, the
     # PIDs the car supports (null before a scan) and whether a scan is pending.
@@ -526,18 +530,19 @@ def update_config():
         return failure
 
     unknown = sorted(set(data) - set(CONFIG_FIELDS)
-                     - {'imei', 'device_id', 'isch', 'install_mode', 'obd_pids'})
+                     - {'imei', 'device_id', 'isch', 'install_mode',
+                        'board_config', 'obd_pids'})
     if unknown:
         return error('unknown setting: %s' % ', '.join(str(k) for k in unknown))
 
     updates = []
-    if 'install_mode' in data:
-        mode = data['install_mode']
-        if isinstance(mode, int) and mode in (0, 1):
-            mode = bool(mode)
-        if not isinstance(mode, bool):
-            return error('install_mode must be true or false')
-        updates.append(('install_mode', int(mode)))
+    # The configured board and installation mode go together (install.py);
+    # checked here, written with everything else once nothing is refused.
+    installing, problem = install.changes(
+        device, **{key: data[key] for key in ('board_config', 'install_mode')
+                   if key in data})
+    if problem:
+        return error(problem)
     if 'isch' in data:
         text, problem = _schedule(data['isch'])
         if problem:
@@ -577,8 +582,10 @@ def update_config():
             [value for _, value in updates] + [device['id']],
         )
         telemetry.record_setting_changes(db.web, device, updates)
+    notice = install.warning(device, installing)
+    install.write(db.web, device, installing)
 
-    return ok()
+    return ok({'warning': notice} if notice else None)
 
 
 def _command_keys(command):
@@ -629,29 +636,37 @@ def queue_command():
 
     server_side = []
     for_device = []
+    install_args = {}
+    gnss_backup = None
     for part in data['command'].split(','):
         part = part.strip()
+        key, equals, value = part.partition('=')
+        if equals and key in ('install_mode', 'board_config'):
+            # Server-side too, but checked together (install.py).
+            value = value.strip()
+            if key == 'board_config':
+                install_args[key] = None if value in ('', 'default') else value
+            elif value in ('0', '1'):
+                install_args[key] = int(value)
+            else:
+                return error('install_mode must be 0 or 1')
+            continue
         if '=' in part and part.split('=', 1)[0] in SERVER_SIDE_SETTINGS:
             server_side.append(part)
         elif part:
             if part.startswith('int=') and _setting('int', part[4:]) is None:
                 return _setting_error('int', 'int')
-            if part in ('instreport', 'instenable') and not device.get('install_mode'):
-                return error('%s needs installation mode (set install_mode first)' % part)
             if part.startswith('gnssbk='):
                 if part[7:] not in ('0', '1'):
                     return error('gnssbk must be 0 or 1')
-                # Not queued: the state is on the device row and every reply
-                # carries it (gb=); the unit announces a change it sees there.
-                db.web.query(
-                    'UPDATE `device` SET `gnss_backup` = %s, '
-                    '`gnss_backup_at` = NOW() WHERE `id` = %s',
-                    (int(part[7:]), device['id']),
-                )
-                telemetry.record_setting_changes(
-                    db.web, device, [('gnss_backup', int(part[7:]))])
+                # Written below, once nothing in the request is refused.
+                gnss_backup = int(part[7:])
                 continue
             for_device.append(part)
+
+    installing, problem = install.changes(device, **install_args)
+    if problem:
+        return error(problem)
 
     if server_side:
         assignments = []
@@ -688,6 +703,20 @@ def queue_command():
             for part, value in zip(server_side, values)})
         if failure:
             return failure
+
+    # Nothing above writes: a refused request saves none of itself.
+    if gnss_backup is not None:
+        # Not queued: the state is on the device row and every reply carries it
+        # (gb=); the unit announces a change it sees there.
+        db.web.query(
+            'UPDATE `device` SET `gnss_backup` = %s, '
+            '`gnss_backup_at` = NOW() WHERE `id` = %s',
+            (gnss_backup, device['id']),
+        )
+        telemetry.record_setting_changes(db.web, device,
+                                         [('gnss_backup', gnss_backup)])
+
+    if server_side:
         values.append(device['id'])
         db.web.query(
             'UPDATE `device` SET %s WHERE `id` = %%s' % ', '.join(assignments),
@@ -708,7 +737,10 @@ def queue_command():
         )
         telemetry.record_command_events(db.web, device['id'], 'queued', [command])
 
-    return ok()
+    notice = install.warning(device, installing)
+    install.write(db.web, device, installing)
+
+    return ok({'warning': notice} if notice else None)
 
 
 def _cancel_queued(device_id, name):

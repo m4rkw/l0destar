@@ -48,6 +48,7 @@
 #include <zephyr/app_version.h>   /* generated from the VERSION file */
 
 #include "app.h"
+#include "install.h"
 
 LOG_MODULE_REGISTER(fota, CONFIG_APP_LOG_LEVEL);
 
@@ -241,17 +242,29 @@ static int version_parse(const char *s, uint32_t *out)
 BUILD_ASSERT(CONFIG_APP_FOTA_MANIFEST_TIMEOUT_S + 7 <= WATCHDOG_TIMEOUT_S,
              "APP_FOTA_MANIFEST_TIMEOUT_S must leave 7 s of the watchdog window");
 
-static int manifest_fetch(void)
+/* `board`, for installation mode, asks for the image of the board configured
+ * on the server; NULL is the ordinary check.  -ENOENT: the server has none. */
+static int manifest_fetch(const char *board)
 {
     struct rest_client_req_context req = {0};
     struct rest_client_resp_context resp = {0};
 
     /* IMEI and running version let a dynamic endpoint stage rollouts; a
      * static file server just ignores the query string. */
-    snprintf(s_url, sizeof(s_url), "%s?imei=%s&v=%s",
-             CONFIG_APP_FOTA_MANIFEST_PATH,
-             g_settings.imei[0] ? g_settings.imei : "unknown",
-             APP_VERSION_STRING);
+    int used = snprintf(s_url, sizeof(s_url), "%s?imei=%s&v=%s",
+                        CONFIG_APP_FOTA_MANIFEST_PATH,
+                        g_settings.imei[0] ? g_settings.imei : "unknown",
+                        APP_VERSION_STRING);
+
+    if (board != NULL && used > 0 && used < (int)sizeof(s_url)) {
+        used += snprintf(s_url + used, sizeof(s_url) - used, "&board=");
+        /* '+' separates the interfaces, and means a space in a query. */
+        for (const char *c = board;
+             *c != '\0' && used + 4 < (int)sizeof(s_url); c++) {
+            used += snprintf(s_url + used, sizeof(s_url) - used,
+                             *c == '+' ? "%%2B" : "%c", *c);
+        }
+    }
 
     rest_client_request_defaults_set(&req);
     req.http_method   = HTTP_GET;
@@ -277,7 +290,7 @@ static int manifest_fetch(void)
     }
     if (resp.http_status_code != REST_CLIENT_HTTP_STATUS_OK) {
         LOG_WRN("manifest HTTP %u", resp.http_status_code);
-        return -EIO;
+        return resp.http_status_code == 404 ? -ENOENT : -EIO;
     }
     if (resp.response == NULL || resp.response_len == 0) {
         LOG_WRN("manifest empty");
@@ -371,6 +384,22 @@ static int download_image(int64_t deadline)
         return -EIO;
     }
     return 0;
+}
+
+/* Remember what we staged, so the boot after this one can tell whether it
+ * took: same version running means success, anything else means MCUboot
+ * reverted it.  Consecutive attempts at the same version are counted; a
+ * different version starts again from one. */
+static void note_staged_attempt(uint32_t version)
+{
+    if ((s_attempt.magic != FOTA_ATTEMPT_MAGIC &&
+         s_attempt.magic != FOTA_ATTEMPT_REPORTED) ||
+        s_attempt.version != version) {
+        s_attempt.attempts = 0;
+    }
+    s_attempt.magic = FOTA_ATTEMPT_MAGIC;
+    s_attempt.version = version;
+    s_attempt.attempts++;
 }
 
 /* -- public API ------------------------------------------------------------ */
@@ -594,6 +623,9 @@ int fota_check(enum fota_ctx ctx)
     if (!s_forced && !s_boot_check) {
         return 0;   /* nothing pending — the common case, no traffic */
     }
+    if (install_pending()) {
+        return 0;   /* installation mode picks the image, for another board */
+    }
     if (!s_forced && ignition_read() == 0) {
         /* Only the power-on check is pending, and the key is on.  A download
          * stops GNSS and telemetry for minutes and ends in a reboot, and a
@@ -641,7 +673,7 @@ int fota_check(enum fota_ctx ctx)
     LOG_INF("checking for updates (running %s)", APP_VERSION_STRING);
     watchdog_kick();
 
-    if (manifest_fetch() != 0) {
+    if (manifest_fetch(NULL) != 0) {
         fail_backoff();
         return -EIO;
     }
@@ -888,18 +920,7 @@ int fota_check(enum fota_ctx ctx)
     s_fail_count = 0;
     LOG_INF("image staged — rebooting into %s", ver_str);
 
-    /* Remember what we staged, so the boot after this one can tell whether
-     * it took: same version running means success, anything else means
-     * MCUboot reverted it.  Consecutive attempts at the same version are
-     * counted; a different version starts again from one. */
-    if ((s_attempt.magic != FOTA_ATTEMPT_MAGIC &&
-         s_attempt.magic != FOTA_ATTEMPT_REPORTED) ||
-        s_attempt.version != available) {
-        s_attempt.attempts = 0;
-    }
-    s_attempt.magic = FOTA_ATTEMPT_MAGIC;
-    s_attempt.version = available;
-    s_attempt.attempts++;
+    note_staged_attempt(available);
 
     /* Tell the server before the radio goes down, twice over: the line is
      * for the server's state machine (it now knows this device holds a
@@ -931,6 +952,111 @@ int fota_check(enum fota_ctx ctx)
 
     return 1;   /* not reached */
 }
+
+#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
+/* -- installation mode (install.c) ------------------------------------------
+ * Not fota_check(): that one reads the ignition and the battery and drives the
+ * LEDs and the receiver, and in the mode no board GPIO may be touched.  So
+ * there is no battery gate either; the key is on. */
+
+uint32_t fota_version_code(void)
+{
+    return VER_RUNNING;
+}
+
+/* The image for the record's configured board, where `named` is the version the
+ * server says it has published for it ("" for none): an enum install_img, or
+ * negative when the manifest could not be had or read.  The manifest is only
+ * asked for when that version is worth installing, so a unit waiting for one to
+ * be published costs a datagram a minute and no TLS handshake.  *ver is the
+ * version the answer is about. */
+int fota_install_look(const struct install_rec *rec, const char *named,
+                      uint32_t *available, char *ver, size_t ver_len)
+{
+    uint32_t told = 0;
+
+    if (version_parse(named, &told) != 0) {
+        told = 0;
+    }
+    snprintf(ver, ver_len, "%s", told ? named : "");
+
+    enum install_img found = install_version_decide(rec, told, FOTA_BOARD_ID,
+                                                    VER_RUNNING);
+
+    if (found != INSTALL_IMG_INSTALL) {
+        return found;
+    }
+    if (FOTA_HOST[0] == '\0') {
+        return INSTALL_IMG_NONE;    /* nowhere to ask */
+    }
+
+    int err = manifest_fetch(rec->target);
+
+    if (err == -ENOENT) {
+        return INSTALL_IMG_NONE;
+    }
+    if (err) {
+        return err;
+    }
+
+    char status[16] = "";
+    char board[INSTALL_BOARD_MAX];
+
+    if (manifest_value(s_manifest, "status", status, sizeof(status)) == 0 &&
+        strcmp(status, "blocked") == 0) {
+        return INSTALL_IMG_BLOCKED;
+    }
+    if (manifest_value(s_manifest, "version", ver, ver_len) != 0 ||
+        version_parse(ver, available) != 0) {
+        LOG_WRN("manifest version missing or malformed");
+        return -EPROTO;
+    }
+
+    bool has_board = manifest_value(s_manifest, "board", board,
+                                    sizeof(board)) == 0;
+
+    found = install_image_decide(rec, has_board ? board : NULL, *available,
+                                 FOTA_BOARD_ID, VER_RUNNING);
+    if (found == INSTALL_IMG_INSTALL &&
+        manifest_value(s_manifest, "file", s_dl_file,
+                       sizeof(s_dl_file)) != 0) {
+        LOG_WRN("manifest has no file=");
+        return -EPROTO;
+    }
+    return found;
+}
+
+/* Download the image the last look found, ready to swap in at the next boot.
+ * One attempt, and no PLMN re-scan: the mode tries again in a minute, and a
+ * re-scan each time would run into the modem's limit on attaches. */
+int fota_install_download(uint32_t available)
+{
+    snprintf(s_dl_host, sizeof(s_dl_host), "%s://%s:%d",
+             FOTA_USE_TLS ? "https" : "http", FOTA_HOST,
+             CONFIG_APP_FOTA_PORT);
+
+    int err = download_image(k_uptime_get() +
+                             (int64_t)CONFIG_APP_FOTA_DOWNLOAD_TIMEOUT_S * 1000);
+
+    if (err == 0) {
+        note_staged_attempt(available);
+    }
+    return err;
+}
+
+/* The version installation mode staged is not the one running: queue the
+ * report for fota_report_flush(), unless the boot verdict already has one. */
+void fota_report_failed(uint32_t staged)
+{
+    char ver[16];
+
+    if (s_pending_report[0] == '\0') {
+        snprintf(s_pending_report, sizeof(s_pending_report),
+                 "F,fota,failed,%s,%s", ver_str_of(staged, ver, sizeof(ver)),
+                 APP_VERSION_STRING);
+    }
+}
+#endif /* CONFIG_APP_INSTALL_MODE */
 
 #else  /* !CONFIG_APP_FOTA */
 

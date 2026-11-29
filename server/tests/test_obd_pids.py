@@ -223,13 +223,13 @@ def reply(**cols):
 
 
 def test_os_is_the_last_token_and_follows_obd_scan():
-    assert reply().endswith(',im=0,gx=off,os=0')
+    assert reply().endswith(',gx=off,os=0')
     assert reply(obd_scan=0).endswith(',gx=off,os=0')
-    assert reply(obd_scan=1).endswith(',im=0,gx=off,os=1')
+    assert reply(obd_scan=1).endswith(',gx=off,os=1')
 
 
 def test_xop_rides_in_tu_without_separators():
-    assert reply(obd_pids='0C050B').endswith(',tu=xop:0C050B,im=0,gx=off,os=0')
+    assert reply(obd_pids='0C050B').endswith(',tu=xop:0C050B,gx=off,os=0')
     assert telemetry.tunables_token({'obd_pids': None}) == '-'
     assert telemetry.tunables_token({'obd_pids': ''}) == '-'
 

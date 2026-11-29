@@ -18,6 +18,7 @@
 #include <zephyr/logging/log.h>
 
 #include "app.h"
+#include "install.h"
 #include "pins.h"
 
 LOG_MODULE_REGISTER(led, CONFIG_APP_LOG_LEVEL);
@@ -200,6 +201,12 @@ static void stop_all_timers(void)
 
 static int led_init_once(void)
 {
+	/* A boot in installation mode: the board under the module may not be the
+	 * one these pins are for, so none is touched and nothing lights. */
+	if (install_held_boot()) {
+		s_enabled = false;
+		return 0;
+	}
 	if (PIN_LED1 >= 0) {
 		s_gpio = DEVICE_DT_GET(DT_NODELABEL(gpio0));
 		if (!device_is_ready(s_gpio)) {

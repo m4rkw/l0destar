@@ -82,6 +82,19 @@ next one:
                            interval sent follows it by the (server local) time
                            of day; see docs/reference/device-settings.md.
 
+Installation mode, for changing a unit's carrier board; also applied at once:
+
+    board_config=<id>      the board configured for the unit, such as
+                           v5.0p2+can+kline; one that differs from the board in
+                           force turns installation mode on (unless it is the
+                           reported board, or the unit takes no updates).
+                           "default" clears it.
+    install_mode=0|1       cancel installation mode, or turn it on.  Turning
+                           it on needs board_config=<id> in the same command
+                           (the current board if that stays).  The unit sleeps
+                           for an hour and a power cycle in that hour is the
+                           swap.  A sleeping unit does not hear a cancellation.
+
 fota-retry is both halves of a manual retry: it clears the version withheld
 from this device after a failed update, then queues the bare `fota` command,
 which is what tells the device to drop its own block and check immediately
@@ -155,6 +168,8 @@ def main():
 
     if data.get('status') == 'ok':
         print('queued: %s' % command)
+        if data.get('warning'):
+            print('warning: %s' % data['warning'])
         return 0
 
     print('error: %s' % data.get('message', 'unknown'), file=sys.stderr)

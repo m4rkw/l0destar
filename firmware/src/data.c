@@ -415,6 +415,17 @@ static void append_sync_fields(void)
                      ",fw=%s,bd=%s", fota_version(), fota_board_id());
         if (n > 0) data_index += n;
 
+        /* With them, whether this build takes updates (fi=1: it does not),
+         * which the server needs before it puts a unit into installation
+         * mode.  Traccar has no use for it. */
+        if (!IS_ENABLED(CONFIG_APP_TRACCAR)) {
+            n = snprintf(&data_current[data_index],
+                         DATA_LIMIT - data_index - 1, ",fi=%d",
+                         !IS_ENABLED(CONFIG_APP_FOTA) ||
+                             IS_ENABLED(CONFIG_APP_FOTA_INHIBIT));
+            if (n > 0) data_index += n;
+        }
+
         /* The built tunable values, so the app shows what the unit runs
          * rather than "default".  Up to ~280 bytes with a full xoa and xop, so it is
          * left off a record it would push past the backlog's slot
@@ -513,17 +524,6 @@ static void append_sync_fields(void)
                 data_index += n;
                 cmd_ack_taken();
             }
-        }
-    }
-
-    /* Installation mode (install.c): im=1 while in it, ir= and ie= once. */
-    {
-        int in = install_fields(&data_current[data_index],
-                                DATA_LIMIT - data_index - 1);
-
-        if (in > 0 && in < DATA_LIMIT - data_index - 1) {
-            data_index += in;
-            install_fields_taken();
         }
     }
 
@@ -1098,72 +1098,6 @@ int collect_data(int ignitionState)
     return 1;
 }
 
-#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-/* Installation mode's status record.  Not collect_data(): that one waits for a
- * fix and drops the record without one, and a unit being fitted has none.  The
- * position is the last known (0.000000 if there never was one), with sats and
- * hdop only while the fix is recent, and cl=1 when it is not a live one. */
-int collect_install_data(void)
-{
-    char now_iso[40];
-    int n;
-    float v = battery_read_voltage();
-    bool fresh = g_gnss.valid && k_uptime_get() - g_gnss.fix_uptime_ms < 10000;
-    const char *lat = g_gnss.lat_str[0] ? g_gnss.lat_str : "0.000000";
-    const char *lon = g_gnss.lon_str[0] ? g_gnss.lon_str : "0.000000";
-
-    if (v < 0.0f) {
-        v = 0.0f;
-    }
-    data_gap_reset();
-    if (data_index > 0 && data_index < DATA_LIMIT - 1) {
-        data_current[data_index++] = '\n';
-    }
-    n = snprintf(&data_current[data_index], DATA_LIMIT - data_index - 1,
-        "%s,%s,%s,0.00,%.2f,%.2f,%ld,%ld,%.2f,%d,%lld,%d",
-        fresh && g_gnss.time_iso[0] ? g_gnss.time_iso
-                                    : clock_timestamp(now_iso, sizeof(now_iso)),
-        lat, lon, (double)g_gnss.altitude_m, (double)g_gnss.heading_deg,
-        fresh ? g_gnss.hdop_x10 : 0L, fresh ? g_gnss.sats : 0L, (double)v,
-        ignition == 0 ? 1 : 0, k_uptime_get() / 1000, 0);
-    if (n > 0 && n < DATA_LIMIT - data_index - 1) data_index += n;
-
-    int ax, ay, az;
-    if (accel_read(&ax, &ay, &az) == 0) {
-        n = snprintf(&data_current[data_index], DATA_LIMIT - data_index - 1,
-                     ",ax=%d;ay=%d;az=%d", ax, ay, az);
-        if (n > 0) data_index += n;
-    }
-    if (g_cell.valid) {
-        if (network_ready && SIGNAL_SAMPLE_MS > 0 &&
-            k_uptime_get() - g_cell.signal_ms >= SIGNAL_SAMPLE_MS) {
-            modem_read_signal();
-        }
-        n = snprintf(&data_current[data_index], DATA_LIMIT - data_index - 1,
-                     ",mcc=%d;mnc=%d;lac=%u;cid=%u;cl=%d;rat=%s",
-                     g_cell.mcc, g_cell.mnc, g_cell.tac, g_cell.cid,
-                     fresh ? 0 : 1, modem_rat());
-        if (n > 0) data_index += n;
-        if (g_cell.signal_valid &&
-            k_uptime_get() - g_cell.signal_ms <= SIGNAL_FRESH_MS) {
-            n = snprintf(&data_current[data_index],
-                         DATA_LIMIT - data_index - 1,
-                         ",rsrp=%d;snr=%d;band=%d",
-                         g_cell.rsrp_dbm, g_cell.snr_db, g_cell.band);
-            if (n > 0) data_index += n;
-        }
-    }
-    n = snprintf(&data_current[data_index], DATA_LIMIT - data_index - 1,
-                 ",up=%lld", k_uptime_get() / 1000);
-    if (n > 0) data_index += n;
-
-    append_sync_fields();
-    data_current[data_index] = '\0';
-    last_record_stale = !fresh;
-    return 1;
-}
-#endif /* CONFIG_APP_INSTALL_MODE */
-
 /* Send one pre-formatted line as its own datagram — used for the "D,"
  * fault-code report.  Deliberately not routed through the telemetry buffer:
  * that buffer is discarded when a collection finds no fix, and a fault-code
@@ -1278,6 +1212,13 @@ static void reply_apply(const char *resp)
     int interval = -1, ma = -1;
     static char cmd[512];       /* static: the main thread's stack is shared */
     int matched;
+
+    /* Installation mode reads its own answers (install.c).  Nothing else a
+     * reply says is acted on: the hardware a setting would drive is parked,
+     * or no longer the one this image was built for. */
+    if (install_running()) {
+        return;
+    }
 
     cmd[0] = '\0';
     matched = sscanf(resp, "1,%d,%d,%511[^\n]", &interval, &ma, cmd);

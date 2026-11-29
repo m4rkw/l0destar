@@ -29,7 +29,7 @@ import sys
 
 import _bootstrap  # noqa: F401
 
-from tracker import db, firmware, interval_schedule
+from tracker import db, firmware, install, interval_schedule
 from tracker.telemetry import TUNABLE_COLUMNS
 
 PSK_RE = re.compile(r'^[0-9a-fA-F]{64}$')
@@ -101,6 +101,17 @@ def _schedule_text(stored):
         for r in rules)
 
 
+def _install_text(device):
+    now = install.state(device)
+    text = 'on' if now['install_mode'] else 'off'
+    if now['install_status']:
+        text += ', %s %s' % (now['install_status'],
+                             now['install_status_at'] or '')
+    if now['fota_inhibit']:
+        text += ' (updates inhibited on the unit)'
+    return text.strip()
+
+
 def show(args):
     device = _find(args.imei)
     if device is None:
@@ -140,6 +151,8 @@ def show(args):
             if device.get(column) is not None) or 'none (built values)'),
         ('firmware', device.get('fw') or '-'),
         ('board', device.get('board') or '-'),
+        ('configured board', device.get('board_config') or '-'),
+        ('installation mode', _install_text(device)),
         ('published firmware', firmware.latest_version(device['imei']) or '-'),
         ('staged update', device['fw_staged'] or '-'),
         ('withheld update', '%s, after %d failed attempt(s)' % (

@@ -34,6 +34,7 @@
 #include <zephyr/net/socket.h>
 
 #include "app.h"
+#include "install.h"
 #include "modem_call_mark.h"
 #include "send_policy.h"
 
@@ -498,8 +499,9 @@ int transport_send(const uint8_t *plaintext, size_t pt_len)
         LOG_WRN("send #%u took %lld ms", s_last_id, took);
     }
     /* A stream sends one a second: the record's own line says it went, and a
-     * slow send is warned about above. */
-    if (!s_streaming) {
+     * slow send is warned about above.  Installation mode sends one a minute
+     * for as long as it waits for firmware, and logs only what changes. */
+    if (!s_streaming && !install_running()) {
         LOG_INF("sent %u bytes (#%u)", (unsigned)total, s_last_id);
     }
 

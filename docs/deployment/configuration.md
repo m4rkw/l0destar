@@ -157,6 +157,10 @@ sudo docker exec l0destar python tools/command.py 350000000000000 int=3600
 
 The alarms are covered in [Configure alerts](alerts.md).
 
+## Changing the carrier board
+
+To move an installed unit to a different board, publish firmware for the new one and set the device's configured board on the server. The unit sleeps for up to an hour; change the board with the power off in that time, and it installs the firmware when powered again. See [Installation mode](../reference/device-settings.md#installation-mode) and [OTA updates](../board-setup/ota-updates.md#changing-a-units-carrier-board).
+
 ## Engine-off reporting and battery use
 
 With the engine-off interval (`int`) above 0, a parked tracker wakes every `int` seconds, reads the battery, connects, sends one record, reads the server's reply - which is how settings, commands and update adverts reach a parked unit - and goes back to sleep. The record carries the last known position: GNSS is only started for a timed report when movement has been detected since the previous one, or when the tracker has had no fix since it started (see below).

@@ -93,9 +93,10 @@ void cmd_run(char *cmd)
     char *tmp;
     long val;
 
-    /* Installation mode: im=<0|1> rides every reply.  Taken out first, so the
-     * rest of the reply is what gb_echo() and the matches below always
-     * saw. */
+    /* Installation mode: im=<seq>:<board> rides every reply while the server
+     * has it on.  Taken out first, so the rest of the reply is what gb_echo()
+     * and the matches below always saw, and so nothing in a board id can be
+     * taken for a command. */
     install_take_token(cmd);
 
     /* os=<0|1>: the server wants the ECU's supported-PID list.  Taken out the
@@ -323,18 +324,6 @@ void cmd_run(char *cmd)
         if (strstr(cmd, jobs[i].name)) {
             job_request(jobs[i].job);
             ack_add(jobs[i].name);
-        }
-    }
-    /* Installation mode: only meaningful in it (the server refuses them
-     * otherwise); install.c's loop does the work. */
-    if (install_active()) {
-        if (strstr(cmd, "instreport")) {
-            install_request_report();
-            ack_add("instreport");
-        }
-        if (strstr(cmd, "instenable")) {
-            install_request_enable();
-            ack_add("instenable");
         }
     }
 

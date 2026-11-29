@@ -141,6 +141,8 @@ These are accepted by `command.py` and `POST /api/1.0/command` in the same way a
 
 Values must be whole numbers. The alerts themselves are described in [Configure alerts](../deployment/alerts.md).
 
+`board_config=<id>` and `install_mode=0|1` are server settings too; see [Installation mode](#installation-mode).
+
 ### fota-retry
 
 `command.py <imei> fota-retry` is handled by the tool rather than the tracker. It clears the version the server is withholding from that device after a failed update, then queues `fota` so the tracker checks again.
@@ -197,8 +199,10 @@ Values must be whole numbers. The alerts themselves are described in [Configure 
 | `xlh` | `log_hold_rsrp_dbm` |
 | `xe1` | `extio1` |
 | `xe2` | `extio2` |
+| `board_config` | `board_config` (text or `null`; see [Installation mode](#installation-mode)) |
+| `install_mode` | `install_mode` (`true` or `false`) |
 
-A `POST` must name the device, and every value must be an integer (the runtime tunables below can also be `null`, and `xoa` is text):
+A `POST` must name the device, and every value must be an integer (the runtime tunables below can also be `null`, `xoa` is text, and the last two are as noted):
 
 ```sh
 curl -X POST https://tracker.example.com/api/1.0/config \
@@ -208,6 +212,41 @@ curl -X POST https://tracker.example.com/api/1.0/config \
 ```
 
 Unlike the `int=` command, writing `int` here changes the server's value directly. The tracker adopts it from its next reply without sending an alert, and values from 1 to 9 are not raised to 10.
+
+## Installation mode
+
+For changing a unit's carrier board. The server keeps two board ids for each device: `board`, the one the unit reports, and `board_config`, the one configured for it. Ids look like `v5.0p2+can+kline`.
+
+| Field in `/config` and `/devices` | Written by | Meaning |
+|---|---|---|
+| `board` | the unit | The board its running firmware is built for (read only) |
+| `board_config` | `/config`, or the `board_config=<id>` command (`default` clears it) | The board configured for the unit, whose firmware an installation fetches. A change turns installation mode on, unless it is a change to the reported board or the unit takes no updates. It cannot be cleared while the mode is on |
+| `install_mode` | `/config`, or `install_mode=0` / `1`; cleared by the server when the installation completes or the hour runs out | Whether the mode is on. Turning it on needs `board_config` in the same request (the current board if it stays), or the request is refused |
+| `install_image` | the server (read only) | The version published to this device for `board_config`, or `null` if there is none it can be given |
+| `install_status`, `install_status_at` | the server, from what the unit reports | `pending`, `wait`, `update`, `noimage`, `blocked`, `failed`, `inhibit`, `error`, `done`, `expired`, `cancelling`, `cancelled` |
+| `fota_inhibit` | the unit (`fi=`) | `true` for a build with `CONFIG_APP_FOTA_INHIBIT` (or without FOTA); `null` from firmware that does not say |
+
+A procedure:
+
+1. Publish firmware for the new board (see [OTA updates](../board-setup/ota-updates.md#changing-a-units-carrier-board)).
+2. Set `board_config`, which turns the mode on. For a power cycle with the same board, send `install_mode: true` with `board_config` set to the current board. The answer carries a `warning` if the board differs and nothing installable is published for it.
+3. Wait for `install_status` `wait`: the unit has switched everything off and gone to sleep. It sleeps for one hour.
+4. Within that hour, remove all power from the module (12 V, backup cell and USB), change the board and restore power. It can stay off for as long as the work takes.
+5. The unit connects, downloads the image, restarts on it and reports the new board, which ends the mode (`done`). No ignition is needed.
+
+If nobody removes the power, the unit returns to normal operation after the hour (`expired`). It ignores the ignition and movement, and reports nothing, until then.
+
+After the power cycle the unit looks for the image every minute for as long as it takes. If there is none, or the download fails, it sends one alert and carries on looking, so publishing late is fine. A failed download is retried after 1, 2, 4, 8, 16 and then every 30 minutes, to spare the SIM's data; a newly published version is tried at the next look. Cancelling then (`install_mode: false`) restarts it into normal operation on the firmware it has: use that when the power was cycled but the board was not changed.
+
+!!! warning
+    - A unit asleep for the hour does not hear a cancellation. It shows `cancelling` until the hour runs out.
+    - A brown-out looks like a power cycle. One during the hour has the unit fetch the configured board's firmware on the old board.
+    - Cancel after the swap only with the old board fitted: a cancelled unit runs its old firmware on whatever board it is on.
+    - A cancellation that arrives during a download is too late: the unit restarts into the new image.
+    - After the power cycle the unit is awake with the modem registered and reads no battery voltage, so do not leave it that way on a battery for long.
+    - Commands queued while the unit is in the mode wait, and expire after 6 hours as usual.
+
+Commands and the config endpoint apply these at once. The protocol is in [PROTOCOL.md](../../server/docs/PROTOCOL.md#installation-mode).
 
 ## Runtime tunables
 

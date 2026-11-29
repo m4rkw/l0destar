@@ -473,7 +473,7 @@ static inline size_t obd_bm_hex(const uint8_t bm[][4], int nwords, char *out, si
 /* -- the os=<0|1> reply token and the scan request ---------------------------- */
 
 /* Takes every "os=<0|1>" token (at the start or after a comma, ending at a
- * comma or the end) out of cmd, as install_take_im() does for im=.  Returns
+ * comma or the end) out of cmd.  Returns
  * the value of the first, or -1 when there is none or its value is not 0 or 1
  * (that token is then left alone). */
 static inline int obd_os_take(char *cmd)

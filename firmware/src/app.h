@@ -388,10 +388,6 @@ bool transport_is_streaming(void);
 void data_reply(uint32_t id, const char *resp);
 
 int  collect_data(int ignition_state);
-/* Installation mode's status record (install.c): the normal record format with
- * the last known position (0.000000 if none), the battery, IMU and cell
- * fields, and install_fields().  Returns 1 with a record in data_current. */
-int  collect_install_data(void);
 /* The rid= stamped on the most recently built record.  A record is only
  * identifiable to the server once it has one, so this is how a caller names
  * the record it has just built — see wake_pending.  0 before the first. */
@@ -480,7 +476,7 @@ int  send_data(void);
 /* send_data() for the sends of an awake vehicle, which a very weak serving
  * cell may hold back in the backlog (weak_hold.h, tunable xwr).  `urgent`
  * (the record of an ignition change) is sent whatever the signal.  Every other
- * send_data() caller is exempt: parked wakes, commands, FOTA, install mode. */
+ * send_data() caller is exempt: parked wakes, commands, FOTA. */
 int  send_data_live(bool urgent);
 
 /* -- captured warnings/errors (src/dbglog.c) --------------------------------
@@ -555,15 +551,18 @@ void        fota_report_flush(void);   /* send that verdict once linked */
 bool        fota_report_pending(void); /* that verdict has not gone yet */
 /* 0 = no update, 1 = updating (reboots, does not return), <0 = check failed */
 int         fota_check(enum fota_ctx ctx);
+#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
+/* For installation mode (install.c), which updates to another board's image and
+ * may touch no board GPIO doing it.  See fota.c. */
+struct install_rec;
+uint32_t    fota_version_code(void);   /* the running version, packed */
+int         fota_install_look(const struct install_rec *rec, const char *named,
+                              uint32_t *available, char *ver, size_t ver_len);
+int         fota_install_download(uint32_t available);
+void        fota_report_failed(uint32_t staged);
+#endif
 
 void alert_enqueue(const char *msg, int priority);
-#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-/* Installation mode (install.c): alert_enqueue() drops everything while it is
- * on; this one is the install check's summary, which must pass.  The drop is
- * for what was queued before the mode began. */
-void alert_enqueue_install(const char *msg, int priority);
-void alert_drop_queued(void);
-#endif
 int  alert_send(void);
 int  alert_send_standalone(void);
 extern int  alert_count;             /* waiting for a send */
@@ -621,6 +620,25 @@ const char *isr_mark_last(bool unplanned);
 const char *modem_call_mark_last(bool unplanned);
 
 void reboot_now(void);
+/* The console UART off for a sleep and back (main.c); both safe to repeat. */
+void console_suspend(void);
+void console_resume(void);
+/* Builds that run a bench harness in place of the tracker.  They wait in loops
+ * that never feed the watchdog, and a missed feed resets the SoC (watchdog.c),
+ * so main() arms it for the tracker only; installation mode is the tracker's
+ * too. */
+#define APP_HARNESS_BUILD                         \
+    (IS_ENABLED(CONFIG_APP_PROVISION_MODE)   ||   \
+     IS_ENABLED(CONFIG_APP_BOARD_TEST)       ||   \
+     IS_ENABLED(CONFIG_APP_KLINE_DISCOVER)   ||   \
+     IS_ENABLED(CONFIG_APP_KLINE_TEST)       ||   \
+     IS_ENABLED(CONFIG_APP_CAN_TEST)         ||   \
+     IS_ENABLED(CONFIG_APP_CAN_BENCH)        ||   \
+     IS_ENABLED(CONFIG_APP_ACCEL_TEST)       ||   \
+     IS_ENABLED(CONFIG_APP_VOLTAGE_TEST)     ||   \
+     IS_ENABLED(CONFIG_APP_L_SENSE_TEST)     ||   \
+     IS_ENABLED(CONFIG_APP_IGN_TEST)         ||   \
+     IS_ENABLED(CONFIG_APP_LTE_POWER_TEST))
 void status_delay(long ms);   /* watchdog-aware sleep */
 const char *fatal_last_crash(void); /* "fatal:<reason>@<pc>" once, else NULL */
 /* Records the threads' stacks for the next boot's overflow check; a no-op
@@ -634,12 +652,6 @@ static inline void fatal_stack_register(void) {}
 /* Hardware modules */
 int  hw_gpio_init(void);
 int  hw_selftest(void);
-/* The switched rails on their own, quietly and without alerts of their own
- * (hw_domain still raises its usual one, which installation mode drops):
- * out[] gets 1 ok, 0 failed or -1 not fitted/no sense line for each. */
-enum hw_rail { HW_RAIL_GPS3V3, HW_RAIL_CAN3V3, HW_RAIL_K3V3, HW_RAIL_K12V,
-               HW_RAIL_COUNT };
-void hw_rail_check_all(signed char out[HW_RAIL_COUNT]);
 int  hw_power_init(void);
 bool hw_power_available(void);
 void hw_power_shutdown(void);

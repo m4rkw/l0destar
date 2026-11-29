@@ -1,5 +1,6 @@
-"""Host tests for src/install_core.h: installation mode's ir= string, alert
-summary, im= reply token and retained-RAM note.
+"""Host tests for installation mode: src/install_core.h (the im= reply token, the
+stored record, what a boot, an instruction and a manifest mean, whether the
+carrier has been swapped).  test_install_flow.py runs install.c itself.
 
 The header is compiled with the host compiler behind a small wrapper and called
 through ctypes.
@@ -13,51 +14,78 @@ import tempfile
 
 import pytest
 
-SRC = os.environ.get("GNSS_SRC", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+FW = os.path.dirname(HERE)
+SRC = os.environ.get("GNSS_SRC", os.path.join(FW, "src"))
 
 WRAPPER = """
+#include <stdio.h>
 #include "install_core.h"
-#include <stdlib.h>
 
-/* items as "name:s,name:s" with s one of 1 0 -1 written as 1, 0, n */
-static int parse(const char *spec, struct install_item *it, char names[][16])
+int board_valid(const char *b) { return install_board_valid(b, strlen(b)); }
+
+static struct install_token tok;
+int take(char *cmd) { return install_take_im(cmd, &tok); }
+int reply(const char *r) { return install_reply_token(r, &tok); }
+int tok_on(void) { return tok.on; }
+unsigned tok_seq(void) { return tok.seq; }
+const char *tok_board(void) { return tok.board; }
+const char *tok_ver(void) { return tok.ver; }
+
+static struct install_token mk(int on, unsigned seq, const char *board)
 {
-    int n = 0;
-    char *copy = strdup(spec), *save = NULL;
-    for (char *t = strtok_r(copy, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
-        char *c = strchr(t, ':');
-        *c = 0;
-        strcpy(names[n], t);
-        it[n].name = names[n];
-        it[n].state = c[1] == '1' ? INSTALL_OK : c[1] == '0' ? INSTALL_FAIL : INSTALL_NA;
-        n++;
-    }
-    free(copy);
-    return n;
+    struct install_token t = { 0 };
+    t.on = on; t.seq = seq; strncpy(t.board, board, sizeof(t.board) - 1);
+    return t;
 }
-int ir(const char *spec, char *buf, int size) {
-    struct install_item it[64]; char names[64][16];
-    int n = parse(spec, it, names);
-    return (int)install_ir_build(it, n, buf, (size_t)size);
-}
-int summary(const char *spec, char *buf, int size) {
-    struct install_item it[64]; char names[64][16];
-    int n = parse(spec, it, names);
-    return (int)install_summary(it, n, buf, (size_t)size);
-}
-int take_im(char *cmd) { return install_take_im(cmd); }
-int name_valid(const char *n) { return install_name_valid(n); }
 
-static struct install_crumb c;
-void crumb_store(int mode) { install_crumb_store(&c, mode); }
-int crumb_load(int def) { return install_crumb_load(&c, def); }
-void crumb_poke(int field, unsigned v) {
-    if (field == 0) c.magic = v; else if (field == 1) c.mode = v; else c.check = v;
+static struct install_rec rec;
+void rec_enter(unsigned seq, const char *target, unsigned ver, const char *board)
+{ struct install_token t = mk(1, seq, target); install_rec_enter(&rec, &t, ver, board); }
+void rec_staged(unsigned ver) { install_rec_staged(&rec, ver); }
+void rec_expire(void) { install_rec_expire(&rec); }
+void rec_set_active(int a) { rec.active = a; }
+void rec_set_alerted(void) { rec.alerted = 1; }
+int rec_attempts(void) { return rec.attempts; }
+int rec_report(void) { return rec.report; }
+int rec_alerted(void) { return rec.alerted; }
+int rec_active(void) { return rec.active; }
+int rec_expired(void) { return rec.expired; }
+int rec_unsent(void) { return rec.unsent; }
+int rec_valid(int len_delta) { return install_rec_valid(&rec, sizeof(rec) + len_delta); }
+void rec_corrupt(int what)
+{
+    if (what == 0) rec.magic ^= 1;
+    if (what == 1) rec.active = 2;
+    if (what == 2) memset(rec.target, 'a', sizeof(rec.target));
+    if (what == 3) memset(rec.owner_board, 'a', sizeof(rec.owner_board));
+    if (what == 4) rec.swapped = 2;
 }
-void crumb_flip_bit(int bit) { ((unsigned char *)&c)[bit / 8] ^= 1u << (bit % 8); }
-void crumb_wipe(void) { memset(&c, 0xA5, sizeof c); }
-int crumb_size(void) { return (int)sizeof c; }
+int follow(int on, unsigned seq, const char *target)
+{ struct install_token t = mk(on, seq, target); return install_rec_follow(&rec, &t); }
+int rec_swapped(void) { return rec.swapped; }
+unsigned rec_seq(void) { return rec.seq; }
+unsigned rec_owner_ver(void) { return rec.owner_ver; }
+const char *rec_target(void) { return rec.target; }
+int is_por(int err, unsigned cause) { return install_is_por(err, cause); }
+int note_por(int por) { return install_note_por(&rec, por); }
+int boot(int have, unsigned ver, const char *board)
+{ return install_boot_decide(have ? &rec : NULL, ver, board); }
+int idle_enter(int have, int on, unsigned seq)
+{ struct install_token t = mk(on, seq, "v3.4"); return install_idle_enter(have ? &rec : NULL, &t); }
+int idle_expired(int have, int on, unsigned seq)
+{ struct install_token t = mk(on, seq, "v3.4"); return install_idle_expired(have ? &rec : NULL, &t); }
+int version(unsigned avail, const char *running, unsigned ver)
+{ return install_version_decide(&rec, avail, running, ver); }
+int image(const char *manifest, unsigned avail, const char *running, unsigned ver)
+{ return install_image_decide(&rec, manifest, avail, running, ver); }
+int sleep_ms(void) { return INSTALL_SLEEP_MS; }
+int check_ms(void) { return INSTALL_CHECK_MS; }
+int rescan_ms(void) { return INSTALL_RESCAN_MS; }
 """
+
+BOOT_NORMAL, BOOT_HOLD, BOOT_INSTALLED = range(3)
+IMG_INSTALL, IMG_CURRENT, IMG_NONE, IMG_BLOCKED = range(4)
 
 
 @pytest.fixture(scope="module")
@@ -67,177 +95,260 @@ def lib():
     so = os.path.join(d, "libw.so")
     with open(c, "w") as f:
         f.write(WRAPPER)
-    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", "-o", so, c,
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-unused-function", "-shared", "-fPIC", "-o", so, c,
                     "-I", SRC], check=True)
     so = C.CDLL(so)
-    for fn in (so.ir, so.summary):
-        fn.argtypes = [C.c_char_p, C.c_char_p, C.c_int]
-    so.take_im.argtypes = [C.c_char_p]
-    so.name_valid.argtypes = [C.c_char_p]
-    so.crumb_store.argtypes = [C.c_int]
-    so.crumb_load.argtypes = [C.c_int]
-    so.crumb_poke.argtypes = [C.c_int, C.c_uint]
-    so.crumb_flip_bit.argtypes = [C.c_int]
+    so.tok_board.restype = so.tok_ver.restype = C.c_char_p
+    so.tok_seq.restype = C.c_uint
+    so.rec_target.restype = C.c_char_p
+    so.rec_seq.restype = so.rec_owner_ver.restype = C.c_uint
     return so
 
 
-def ir(lib, spec, size=512):
-    buf = C.create_string_buffer(size)
-    lib.ir(spec.encode(), buf, size)
-    return buf.value.decode()
+def test_the_times(lib):
+    assert (lib.sleep_ms(), lib.check_ms(), lib.rescan_ms()) == (
+        3600000, 60000, 1800000)
 
 
-def summary(lib, spec, size=512):
-    buf = C.create_string_buffer(size)
-    lib.summary(spec.encode(), buf, size)
-    return buf.value.decode()
+# -- the reply token ----------------------------------------------------------
+
+def take(lib, text):
+    buf = C.create_string_buffer(text.encode(), 256)
+    found = lib.take(buf)
+    return found, buf.value.decode()
 
 
-def take(lib, cmd):
-    buf = C.create_string_buffer(cmd.encode(), 256)
-    v = lib.take_im(buf)
-    return v, buf.value.decode()
+def token(lib):
+    return lib.tok_on(), lib.tok_seq(), lib.tok_board().decode()
 
 
-# -- ir= ---------------------------------------------------------------------
-
-def test_ir_states(lib):
-    assert ir(lib, "v12:1,can3v3:0,k12v:n") == "v12:1;can3v3:0;k12v:-"
-
-
-def test_ir_empty(lib):
-    assert ir(lib, "") == ""
-
-
-def test_ir_bad_names_are_left_out(lib):
-    assert ir(lib, "v12:1,Bad:1,toolongname:1,a-b:1,ok2:0") == "v12:1;ok2:0"
-    assert not lib.name_valid(b"")
-    assert not lib.name_valid(b"UPPER")
-    assert not lib.name_valid(b"nine12345")
-    assert lib.name_valid(b"eight123")
-    assert lib.name_valid(b"k12v")
+@pytest.mark.parametrize("cmd, ver", [
+    ("im=7:v4.0p2+kline", ""),
+    ("im=7:v4.0p2+kline:0.4.150", "0.4.150"),
+    ("im=7:v4.0p2+kline:255.255.255", "255.255.255"),
+])
+def test_the_published_version(lib, cmd, ver):
+    assert take(lib, cmd + ",locate") == (1, "locate")
+    assert token(lib) == (1, 7, "v4.0p2+kline")
+    assert lib.tok_ver().decode() == ver
 
 
-def test_ir_max_20_entries(lib):
-    spec = ",".join(f"p{i}:1" for i in range(30))
-    out = ir(lib, spec)
-    assert len(out.split(";")) == 20
-    assert out.startswith("p0:1;p1:1")
+def test_board_ids(lib):
+    assert lib.board_valid(b"v5.0p2+can+kline")
+    for bad in (b"", b"v" * 32, b"v3.4 ", b"v3.4,x", b"v3:4", b"v3.4=1"):
+        assert not lib.board_valid(bad)
 
 
-def test_ir_max_160_chars(lib):
-    # 8-char names: 11 chars an entry plus the separator, so 13 fit in 160
-    spec = ",".join(f"abcdefg{i % 10}:1" for i in range(20))
-    out = ir(lib, spec)
-    assert len(out) <= 160
-    assert len(out.split(";")) == 14 and len(out) == 153
-    assert all(len(e) == 10 for e in out.split(";"))     # whole entries only
+@pytest.mark.parametrize("cmd, left", [
+    ("im=1764412345:v5.0p2+can+kline", ""),
+    ("im=1764412345:v5.0p2+can+kline,locate", "locate"),
+    ("locate,im=1764412345:v5.0p2+can+kline", "locate"),
+    ("int=60,im=1764412345:v5.0p2+can+kline,fota=0.4.9",
+     "int=60,fota=0.4.9"),
+])
+def test_take_token(lib, cmd, left):
+    assert take(lib, cmd) == (1, left)
+    assert token(lib) == (1, 1764412345, "v5.0p2+can+kline")
 
 
-def test_ir_never_overflows_the_buffer(lib):
-    out = ir(lib, "v12:1,ign:0,gps3v3:1,can3v3:1", size=12)
-    assert out == "v12:1;ign:0"
-    assert len(out) < 12
+def test_take_cancel(lib):
+    assert take(lib, "im=0,gx=off") == (1, "gx=off")
+    assert token(lib) == (0, 0, "")
 
 
-def test_ir_the_real_set_fits(lib):
-    spec = ("v12:1,ign:1,gps3v3:1,can3v3:1,k3v3:1,k12v:1,can:1,imu:1,ina:1,"
-            "modem:1,gnss:1,flash:1,backup:1")
-    out = ir(lib, spec)
-    assert len(out.split(";")) == 13 and len(out) <= 160
+def test_take_first_of_two(lib):
+    assert take(lib, "im=5:v3.4,im=0") == (1, "")
+    assert token(lib) == (1, 5, "v3.4")
 
 
-# -- summary -----------------------------------------------------------------
-
-def test_summary_all_ok(lib):
-    assert summary(lib, "v12:1,imu:1") == "Install check: 2 ok, 0 failed"
-
-
-def test_summary_names_the_failures_and_skips_not_fitted(lib):
-    assert (summary(lib, "v12:0,ign:1,k3v3:n,imu:0,modem:1")
-            == "Install check: 2 ok, 2 failed: v12, imu")
-
-
-def test_summary_is_cut_not_overflowed(lib):
-    out = summary(lib, "v12:0,ign:0,gps3v3:0", size=40)
-    assert len(out) < 40 and out.startswith("Install check: 0 ok, 3 failed")
+@pytest.mark.parametrize("bad", [
+    "im=1", "im=", "im=:v3.4", "im=5:", "im=0:v3.4", "im=x:v3.4",
+    "im=4294967296:v3.4", "im=12345678901:v3.4", "im=5:v3 4", "im=5v3.4",
+    "im=5:" + "v" * 32, "im=5:v3.4:", "im=5:v3.4:x", "im=5:v3.4:1.2.3:4",
+    "im=5:v3.4:" + "1" * 12, "im=5::0.4.1",
+])
+def test_malformed_is_removed_but_not_followed(lib, bad):
+    assert take(lib, "locate,%s,os=0" % bad) == (0, "locate,os=0")
 
 
-def test_summary_fits_an_alert(lib):
-    spec = ",".join(f"name{i:03d}:0" for i in range(13))
-    assert len(summary(lib, spec, size=120)) < 120
+@pytest.mark.parametrize("cmd", ["", "locate", "aim=5:v3.4", "sim=0", "int=60"])
+def test_others_untouched(lib, cmd):
+    assert take(lib, cmd) == (0, cmd)
 
 
-# -- im= token ---------------------------------------------------------------
-
-def test_im_alone(lib):
-    assert take(lib, "im=1") == (1, "")
-    assert take(lib, "im=0") == (0, "")
+def test_largest_seq(lib):
+    assert take(lib, "im=4294967295:v3.4")[0] == 1
+    assert lib.tok_seq() == 4294967295
 
 
-def test_im_among_the_usual_tokens(lib):
-    assert take(lib, "track=0,gb=1,im=1") == (1, "track=0,gb=1")
-    assert take(lib, "im=0,track=0,gb=1") == (0, "track=0,gb=1")
-    assert take(lib, "track=0,im=1,gb=1") == (1, "track=0,gb=1")
+@pytest.mark.parametrize("resp, found", [
+    ("1,3600,1,im=7:v4.0p2+kline", 1),
+    ("1,3600,1,im=0", 1),
+    ("1,3600,1,im=7:v4.0p2+kline,locate,backup=0", 1),
+    ("1,3600,1,locate,im=0", 1),
+    ("1,3600,1", 0),
+    ("1,3600,1,locate", 0),
+    ("1,3600,1,im=junk", 0),
+    ("0,3600,1,im=0", -1),
+    ("", -1),
+    ("1,3600", -1),
+])
+def test_reply_token(lib, resp, found):
+    assert lib.reply(resp.encode()) == found
 
 
-def test_im_with_a_command(lib):
-    assert take(lib, "track=0,im=1,instreport") == (1, "track=0,instreport")
+# -- the record and what it means ---------------------------------------------
+
+V1, V2 = 0x000409, 0x00040A
 
 
-def test_im_every_copy_is_removed_the_first_wins(lib):
-    assert take(lib, "im=0,track=0,im=1") == (0, "track=0")
-    assert take(lib, "im=1,im=0") == (1, "")
+def entered(lib, target=b"v5.0p2+can", seq=7, ver=V1, board=b"v3.4+kline"):
+    lib.rec_enter(seq, target, ver, board)
 
 
-def test_im_absent_or_not_a_token(lib):
-    assert take(lib, "track=0,gb=1") == (-1, "track=0,gb=1")
-    assert take(lib, "") == (-1, "")
-    assert take(lib, "tim=1") == (-1, "tim=1")
-    assert take(lib, "xim=1,ab") == (-1, "xim=1,ab")
-    assert take(lib, "im=") == (-1, "im=")
+def test_record_validity(lib):
+    entered(lib)
+    assert lib.rec_valid(0)
+    assert not lib.rec_valid(1) and not lib.rec_valid(-1)
+    for what in range(5):
+        entered(lib)
+        lib.rec_corrupt(what)
+        assert not lib.rec_valid(0), what
 
 
-def test_im_bad_value_is_left_alone(lib):
-    assert take(lib, "im=2") == (-1, "im=2")
-    assert take(lib, "im=10,track=0") == (-1, "im=10,track=0")
-    assert take(lib, "im=x") == (-1, "im=x")
+def test_the_image_that_entered_comes_back_to_the_mode(lib):
+    entered(lib)
+    assert lib.boot(1, V1, b"v3.4+kline") == BOOT_HOLD
+    # also after a staged image was reverted
+    lib.rec_staged(V2)
+    assert lib.boot(1, V1, b"v3.4+kline") == BOOT_HOLD
 
 
-# -- the retained-RAM note ---------------------------------------------------
-
-def test_crumb_roundtrip(lib):
-    lib.crumb_store(1)
-    assert lib.crumb_load(0) == 1
-    lib.crumb_store(0)
-    assert lib.crumb_load(1) == 0
+def test_another_image_runs_normally(lib):
+    entered(lib)
+    assert lib.boot(1, V2, b"v3.4+kline") == BOOT_INSTALLED     # newer
+    assert lib.boot(1, V1, b"v5.0p2+can") == BOOT_INSTALLED     # another board
 
 
-def test_crumb_wiped_ram_gives_the_default(lib):
-    lib.crumb_wipe()
-    assert lib.crumb_load(1) == 1
-    assert lib.crumb_load(0) == 0
+def test_no_record_or_finished_is_normal(lib):
+    entered(lib)
+    assert lib.boot(0, V1, b"v3.4+kline") == BOOT_NORMAL
+    lib.rec_set_active(0)
+    assert lib.boot(1, V1, b"v3.4+kline") == BOOT_NORMAL
 
 
-def test_crumb_bad_checksum_or_magic_gives_the_default(lib):
-    lib.crumb_store(1)
-    lib.crumb_poke(2, 0)
-    assert lib.crumb_load(0) == 0
-    lib.crumb_store(0)
-    lib.crumb_poke(0, 0)
-    assert lib.crumb_load(1) == 1
+def test_a_request_is_taken_up_once(lib):
+    entered(lib, seq=7)
+    lib.rec_set_active(0)
+    assert lib.idle_enter(0, 1, 7)              # nothing stored
+    assert not lib.idle_enter(1, 1, 7)          # done, expired or cancelled
+    assert lib.idle_enter(1, 1, 8)              # a new request
+    assert lib.idle_enter(1, 1, 6)              # any other number
+    assert not lib.idle_enter(1, 0, 0)
+    assert not lib.idle_enter(0, 0, 0)
 
 
-def test_crumb_mode_out_of_range_is_invalid_even_with_a_matching_sum(lib):
-    lib.crumb_store(1)
-    lib.crumb_poke(1, 2)
-    assert lib.crumb_load(0) == 0
+def test_expiry(lib):
+    entered(lib, seq=7)
+    assert not lib.idle_expired(1, 1, 7)        # still in the mode
+    lib.rec_expire()
+    assert (lib.rec_active(), lib.rec_expired(), lib.rec_unsent()) == (0, 1, 1)
+    assert lib.boot(1, V1, b"v3.4+kline") == BOOT_NORMAL
+    assert lib.idle_expired(1, 1, 7) and not lib.idle_enter(1, 1, 7)
+    assert not lib.idle_expired(1, 1, 8) and not lib.idle_expired(1, 0, 0)
+    assert not lib.idle_expired(0, 1, 7)
+    entered(lib, seq=8)
+    assert (lib.rec_expired(), lib.rec_unsent()) == (0, 0)
 
 
-def test_crumb_every_single_bit_flip_is_caught(lib):
-    for want in (0, 1):
-        for bit in range(lib.crumb_size() * 8):
-            lib.crumb_store(want)
-            lib.crumb_flip_bit(bit)
-            default = 1 - want
-            assert lib.crumb_load(default) == default, (want, bit)
+def test_a_cancelled_request_is_not_an_expired_one(lib):
+    entered(lib, seq=7)
+    lib.rec_set_active(0)
+    assert not lib.idle_expired(1, 1, 7)
+
+
+# -- the carrier swap ---------------------------------------------------------
+
+def test_only_a_reset_with_no_cause_is_a_power_on(lib):
+    assert lib.is_por(0, 0)
+    for bit in range(32):
+        assert not lib.is_por(0, 1 << bit)
+    assert not lib.is_por(-5, 0)
+
+
+def test_the_power_on_is_noted_once(lib):
+    entered(lib)
+    assert lib.rec_swapped() == 0
+    assert not lib.note_por(0) and lib.rec_swapped() == 0
+    assert lib.note_por(1) and lib.rec_swapped() == 1
+    assert not lib.note_por(1) and not lib.note_por(0) and lib.rec_swapped() == 1
+    entered(lib)
+    lib.rec_set_active(0)
+    assert not lib.note_por(1)
+
+
+def test_following_the_server(lib):
+    entered(lib, seq=7)
+    lib.note_por(1)
+    lib.rec_staged(V2)
+    lib.rec_set_alerted()
+    assert not lib.follow(1, 7, b"v5.0p2+can")      # the same
+    assert not lib.follow(0, 0, b"")                # a cancel is not followed
+    assert lib.rec_alerted() == 1
+    assert lib.follow(1, 8, b"v4.0")
+    assert (lib.rec_seq(), lib.rec_target(), lib.rec_swapped()) == (
+        8, b"v4.0", 1)
+    assert (lib.rec_attempts(), lib.rec_report(), lib.rec_alerted()) == (0, 0, 0)
+    assert lib.rec_owner_ver() == V1
+    assert lib.boot(1, V1, b"v3.4+kline") == BOOT_HOLD and lib.rec_valid(0)
+    assert lib.follow(1, 8, b"v4.0p2")              # the board alone
+    entered(lib, seq=9)                             # entered afresh: not seen
+    assert lib.rec_swapped() == 0
+
+
+# -- which image counts -------------------------------------------------------
+
+def test_image_for_another_board_any_version(lib):
+    entered(lib)
+    for avail in (V1 - 1, V1, V2):
+        assert lib.version(avail, b"v3.4+kline", V1) == IMG_INSTALL
+        assert lib.image(b"v5.0p2+can", avail, b"v3.4+kline", V1) == IMG_INSTALL
+
+
+def test_no_version_named_is_no_image(lib):
+    entered(lib)
+    assert lib.version(0, b"v3.4+kline", V1) == IMG_NONE
+
+
+def test_image_must_name_the_configured_board(lib):
+    entered(lib)
+    for manifest in (None, b"v3.4+kline", b"v5.0p2", b"v5.0p2+can+kline"):
+        assert lib.image(manifest, V2, b"v3.4+kline", V1) == IMG_NONE
+
+
+def test_other_interfaces_are_another_board(lib):
+    entered(lib, target=b"v3.4+can")
+    assert lib.version(V1 - 1, b"v3.4+kline", V1) == IMG_INSTALL
+
+
+def test_image_same_board(lib):
+    entered(lib, target=b"v3.4+kline")
+    assert lib.image(b"v3.4+kline", V2, b"v3.4+kline", V1) == IMG_INSTALL
+    for avail in (0, V1, V1 - 1):
+        assert lib.version(avail, b"v3.4+kline", V1) == IMG_CURRENT
+
+
+def test_image_that_failed_twice(lib):
+    entered(lib)
+    lib.rec_staged(V2)
+    assert (lib.rec_attempts(), lib.rec_report()) == (1, 1)
+    assert lib.image(b"v5.0p2+can", V2, b"v3.4+kline", V1) == IMG_INSTALL
+    lib.rec_staged(V2)
+    assert lib.image(b"v5.0p2+can", V2, b"v3.4+kline", V1) == IMG_BLOCKED
+    assert lib.version(V2, b"v3.4+kline", V1) == IMG_BLOCKED
+    assert lib.image(b"v5.0p2+can", V2 + 1, b"v3.4+kline", V1) == IMG_INSTALL
+    lib.rec_staged(V2 + 1)
+    assert lib.rec_attempts() == 1
+    entered(lib, seq=8)                         # a new request starts afresh
+    assert (lib.rec_attempts(), lib.rec_report()) == (0, 0)

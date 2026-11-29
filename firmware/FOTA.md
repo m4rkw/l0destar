@@ -163,6 +163,55 @@ The board check is what keeps an image off a board it was not built for, and the
 bridge is the one place it is stepped round by hand: bridge only an image built
 for the pin map the unit has.
 
+## Installation mode: changing a unit's carrier board
+
+`APP_INSTALL_MODE` (default y). The server holds the board configured for each
+unit (`board_config`, ids as in `board=` above).
+
+1. Turned on, the unit switches off everything on the board (rails, GNSS,
+   accelerometer, flash chip into deep power-down, INA228, LEDs) and the modem,
+   and sleeps for an hour with no wake source. Left alone, it returns to normal
+   operation and reports `expired`.
+2. A power-on reset while the mode is set is taken to be the carrier swap. The
+   unit then touches no board GPIO, brings up only the modem, and every minute
+   asks the server, over the one registration, for the configured board's image.
+3. It downloads `manifest.txt?imei=&v=&board=<configured>` and the image once the
+   server names an installable version:
+   - `board=` equal to the configured board, and another board than the running
+     one: installed, whatever the version;
+   - the same board as the running one: only a newer version; otherwise there is
+     nothing to install and the mode ends.
+4. Nothing to install, or a failed download, raises one alert; the looks go on.
+   `im=0` from the server restarts the unit into normal operation.
+5. A download that fails is retried after 1, 2, 4, 8, 16, then every 30 minutes,
+   with no manifest request in between: an image is some 300 KB and the SIM's
+   data allowance small. The minute's look, a datagram, carries on. Another
+   version offered by the server, another request or a reset starts afresh.
+
+Publish for the new board with an ordinary `./push_fw.sh --device <imei>` after
+changing its `remote.conf` section; `--as-board` is not wanted. A unit that
+takes no part in the mode (older firmware) still needs the bridge above.
+
+Differences from an ordinary update: no battery gate (the board's monitor is
+not touched), no NB-IoT deferral, at most one download attempt per look
+(backed off, above) and no network re-scan between them. The modem refuses attaches after about 30 in an hour, so
+the unit stays registered; only 30 minutes without an answer from the server
+makes it search again.
+
+The power-on reset is `RESETREAS` reading 0 at boot (power-on or brown-out; every
+other reset sets a bit). `install.c` reads it at `PRE_KERNEL_1`, before
+`dbglog.c` clears the register (MCUboot is built without `HWINFO` and does not
+touch it), and stores it before anything else, so later resets do not lose it.
+Any other reset during the hour parks the same board again and starts the hour
+over. **A brown-out during the hour looks like the power cycle**: the unit would
+fetch the configured board's image while still on the old board.
+
+The state is in TF-M internal trusted storage, which `flash.sh` leaves alone
+unless it erases the chip. The image that entered the mode comes back into it, a
+reverted update included. Any image with a different version or board id runs
+normally and ends the mode once confirmed; a local rebuild with the same version
+(`0.4.0`) and board does not.
+
 ## Server side
 
 The public server in `server/` keeps firmware in its `fw_dir`, `/srv/l0destar/fw`

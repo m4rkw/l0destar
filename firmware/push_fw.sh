@@ -404,6 +404,8 @@ for imei in "${DEVICES[@]}"; do
         echo "         A unit still running the $LIVE_BID image refuses it (fota.c).  If it" >&2
         echo "         has not moved yet, publish with --as-board $LIVE_BID first; if the" >&2
         echo "         last release was that bridge, this is the release after it." >&2
+        echo "         Changing its carrier board with installation mode (the app's" >&2
+        echo "         configured board) wants exactly this release: no --as-board." >&2
     fi
 
     FILE="l0destar-$VER-$imei.bin"

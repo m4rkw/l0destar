@@ -12,9 +12,9 @@ import json
 
 from flask import request
 
-from .. import config, db, interval_schedule, obd
+from .. import config, db, firmware, install, interval_schedule, obd
 from ..telemetry import (COMMAND_MAX_AGE_HOURS, TUNABLE_COLUMNS,
-                         install_state, tunables_built, tunables_effective)
+                         tunables_built, tunables_effective)
 
 
 def _named(value):
@@ -436,11 +436,12 @@ def summary(device, database=None, log=None):
         'tunables_built': tunables_built(device),
         'tunables': tunables_effective(device),
         **obd_state(device),
+        # The board configured for the unit (beside 'board', the one it
+        # reports) and installation mode.
+        **install.state(device),
+        'install_image': firmware.install_image(device),
         # Erase cycles of the unit's flash log's most used sector (rated
         # 100,000), as last reported, and when it last changed.
-        'install_mode': install_state(device)[0],
-        'install_report': install_state(device)[1],
-        'install_enable': install_state(device)[2],
         'flash_cycles': device.get('flash_cycles'),
         'flash_erases': device.get('flash_erases'),
         'flash_cycles_at': (device['flash_cycles_at'].strftime('%Y-%m-%d %H:%M:%S')

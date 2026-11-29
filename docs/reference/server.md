@@ -158,6 +158,7 @@ Each device's settings live in its `device` row. The first four are sent to the 
 | `alert_reset` | `1` | `alert_reset=0` or `1` | Alert when a record reports a watchdog or CPU-lockup reset. |
 | `alert_reset_priority` | `0` | `alert_reset_priority=<-2..2>` | Pushover priority of watchdog reset alerts. |
 | *(runtime tunables)* | NULL | the column name, for example `tow_tilt_deg=8`, or the `/config` code | Twenty-eight optional overrides of values the firmware is built with: `tow_tilt_deg` (`xtt`), `parked_impact_mg` (`xpi`), `impact_immediate_mg` (`xii`), `accel_alert_priority` (`xap`), `accel_alert_backoff_s` (`xab`), `obd_alerts` (`xoa`), `obd_pids` (`xop`), `ignition_on_sleep_s` (`xis`), `battery_warning_mv` (`xbw`), `battery_poweroff_mv` (`xbp`), `drive_stream` (`xds`), `drive_stream_interval_s` (`xdi`), `drive_stream_accel_ms` (`xim`), `drive_stream_accel` (`xia`), `drive_stream_impact` (`xic`), `databuf_drain_s` (`xdd`), `network_search_s` (`xns`), `resp_poll_s` (`xrp`), `led_accel_wake` (`xlw`), `weak_hold_rsrp_dbm` (`xwr`), `weak_hold_snr_db` (`xws`) and `weak_hold_max_s` (`xwm`). NULL means no override: the unit keeps the value it was built with. The non-NULL ones are sent on every reply as `tu=`, after `le=`. Ranges, the `obd_alerts` rule syntax and clearing a value are in [Runtime tunables](device-settings.md#runtime-tunables). Not a setting but the companion column `tunables_built` (VARCHAR(400), NULL until reported) holds the built values the unit reports as `tb=`; migration `2026-11-10_device_tunables_built.sql` adds it. |
+| `board_config`, `install_mode` | NULL, 0 | `board_config=<id>` and `install_mode=0` or `1`, or the same names in `/config` | The board configured for the unit and [installation mode](device-settings.md#installation-mode). `install_seq`, `install_status`, `install_status_at`, `install_ack_at` and `fota_inhibit` beside them are kept by the server. `install_mode=1` needs `board_config` in the same request. Setting a board with nothing published is accepted with a warning. Migration `2026-11-29_board_config_install.sql`. |
 | `obd_scan` | 0 | `obd_scan=1` (command), `"obd_scan": 1` (`/config`) | Requests a rescan of the car's supported OBD PIDs. Sent on every reply as `os=` (the last token) until the unit answers with `osp=`, which clears it and fills `obd_supported` / `obd_supported_at`. Also set by the server on the first record with OBD values from a device that never scanned. The selection is the `obd_pids` tunable above. See [OBD PIDs](device-settings.md#obd-pids); migration `2026-11-16_obd_pid_selection.sql` adds the columns. |
 
 An `int=` or `movealarm=` command is queued for the tracker, which applies it and reports the new value; `POST /api/1.0/config` changes the column directly and the next reply carries it. Either way the `int` and `movement_alarm` columns follow what the tracker reports. The server-side settings take effect immediately, and so does `backup_interval=`: it is written to the column rather than queued, because every reply carries it and a queued copy would be undone by the next one. The tracker never reports it back. What each setting does on the tracker, and every command, is in [Device settings and commands](device-settings.md#commands).
@@ -205,7 +206,7 @@ command.py <imei> <command> [command ...]
 command.py <imei> fota-retry
 ```
 
-Queues a command for the tracker's next reply, through the HTTP API at `api_base`, using the first token in `api_token` (create one with `gentoken.py` first). Several commands given together are sent together. The server-side settings - `alarm=`, `garage=`, `overnightalarm=`, `overnight_alarm_hour_from=`, `overnight_alarm_hour_to=`, `gnss_off_window=`, `gnss_off_hour_from=` and `gnss_off_hour_to=`, `leds=`, `alert_dropout_s=`, `alert_dropout_priority=`, `alert_reset=`, `alert_reset_priority=` and the runtime tunables - and `backup_interval=` and `interval_schedule=` are applied straight away instead of being queued. `fota-retry` clears a firmware version withheld from the device after a failed update and queues `fota`. The commands the firmware understands are listed in [Device settings and commands](device-settings.md#commands).
+Queues a command for the tracker's next reply, through the HTTP API at `api_base`, using the first token in `api_token` (create one with `gentoken.py` first). Several commands given together are sent together. The server-side settings - `alarm=`, `garage=`, `overnightalarm=`, `overnight_alarm_hour_from=`, `overnight_alarm_hour_to=`, `gnss_off_window=`, `gnss_off_hour_from=` and `gnss_off_hour_to=`, `leds=`, `board_config=`, `install_mode=`, `alert_dropout_s=`, `alert_dropout_priority=`, `alert_reset=`, `alert_reset_priority=` and the runtime tunables - and `backup_interval=` and `interval_schedule=` are applied straight away instead of being queued. `fota-retry` clears a firmware version withheld from the device after a failed update and queues `fota`. The commands the firmware understands are listed in [Device settings and commands](device-settings.md#commands).
 
 ### `gentoken.py`
 
@@ -305,6 +306,7 @@ Deleting a `device` row deletes its `log`, `journey`, `dtc`, `command` and `devi
 | `2026-11-28_smart_power.sql` | the intelligent power saving and log hold tunables (`smart_power`, `smart_power_rsrp_dbm`, `smart_power_battery_mv`, `smart_power_battery_drop_mv`, `smart_power_max_defer_s`, `log_hold_rsrp_dbm`) |
 | `2026-11-28_extio.sql` | the two output tunables of the v5.0p2 board (`extio1`, `extio2`) |
 | `2026-11-28_log_deferred_wakes.sql` | `log.deferred_wakes`, for `pd=` (not written by the server yet) |
+| `2026-11-29_board_config_install.sql` | the configured board and installation mode columns; drops the old mode's `install_report` and `install_enable` |
 
 ## HTTP endpoints
 
@@ -354,7 +356,7 @@ Served by the TLS listener on port 65481, not by the web application.
 
 | Path | Purpose |
 |---|---|
-| `/fw/manifest.txt?imei=<imei>&v=<version>` | The manifest published for that device, or `status=blocked` for a version withheld from it. A request whose `v=` is the version staged for that device marks the update as installed; nothing authenticates it. |
+| `/fw/manifest.txt?imei=<imei>&v=<version>` | The manifest published for that device, or `status=blocked` for a version withheld from it. With `&board=<id>` (a unit in installation mode) only a manifest for the board configured for it, else 404. A request whose `v=` is the version staged for that device marks the update as installed; nothing authenticates it. |
 | `/fw/<file>` | A firmware image, with range requests. |
 | `/fw/published.txt` | Every version ever published; `push_fw.sh` uses it to number the next release. |
 

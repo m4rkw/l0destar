@@ -1,392 +1,646 @@
 /*
- * Installation mode.
+ * Installation mode: for changing a unit's carrier board.
  *
- * A unit being fitted may have no 12 V and no antenna, so it must not assume
- * normal function and must not alert on what is just "not installed yet".
- * While the mode is on (the server's im=<0|1> on every reply; compiled default
- * APP_INSTALL_MODE_DEFAULT) the unit:
+ * The server sends im=<seq>:<board>, the board configured for this unit.  The
+ * unit stores that in TF-M's internal trusted storage, parks the board
+ * hardware (main.c), says `wait`, switches the modem off and sleeps for an hour
+ * with no wake source: no ignition, no accelerometer, no timed report.
  *
- *  - tries for a modem connection forever and holds it (streaming: the socket
- *    and RRC connection stay up), never sleeps, never reboots for a failure;
- *  - sends a small status record every 10 s and reads the reply, which is how
- *    `instreport` and `instenable` reach it;
- *  - raises no alerts (alert_enqueue() drops them, see alert.c), except the
- *    one-line summary of an `instreport`;
- *  - on `instreport` runs a quick self-test and sends it as ir= on the next
- *    record, plus the summary alert (repeatable);
- *  - on `instenable` gets a GNSS fix (up to INSTALL_FIX_S, polling the server
- *    meanwhile), sends it with ie=1 and leaves the mode, or sends ie=0:<why>
- *    and stays.
+ *  - The hour runs out: the unit leaves the mode, restarts into normal
+ *    operation and reports `expired`.
+ *  - Any reset but a power-on during the hour (watchdog, software, pin,
+ *    debugger): the same board is under the module, so it is parked again and
+ *    the hour starts over.  There is no clock to carry it across.
+ *  - A power-on reset, whenever the unit is next powered: changing the carrier
+ *    means unplugging the module, so this is taken to be the swap.  From then
+ *    on, whatever resets it, no board GPIO is touched (main.c and led.c ask
+ *    before configuring anything): only the modem, on the module itself, is
+ *    brought up.  The unit stays attached and looks every minute for the
+ *    configured board's firmware (fota.c), installs it and restarts into it.
+ *    A download that fails is tried again after 1, 2, 4, 8, 16, then every 30
+ *    minutes (the looks go on); another version offered is tried at once.
+ *    The first look that cannot install raises one alert.  im=0 in an answer
+ *    cancels: the unit restarts into normal operation on the image it has.
  *
- * The mode survives a soft reset in a __noinit note (install_core.h); a power
- * loss or pin reset falls back to the compiled default until a reply says
- * otherwise.  Nothing here logs while it works: one line when the mode is
- * entered or left, and failures.  The pure parts are in install_core.h, checked
- * on the host (tests/test_install.py).
+ * A brown-out reads like a power-on, so one during the hour starts the second
+ * part on the old board.
+ *
+ * The modem refuses attaches after about 30 in an hour, so nothing here attaches
+ * for each look.  Only an hour's silence from the server would be worse than
+ * one more search: INSTALL_RESCAN_MS bounds that to two an hour.
+ *
+ * The pure parts are in install_core.h, checked on the host
+ * (tests/test_install.py).
  */
 
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/init.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
+#include <zephyr/sys/reboot.h>
+#include <psa/internal_trusted_storage.h>
 
 #include "app.h"
-#include "hw_domain.h"
+#include "io_exp.h"
 #include "install.h"
-#include "extflash.h"
-#include "pins.h"
 
 LOG_MODULE_REGISTER(install, CONFIG_APP_LOG_LEVEL);
 
-#define POLL_MS          10000
-#define INSTALL_FIX_S    120
-#define V12_PRESENT_V    9.0f          /* below this the 12 V is not there */
-#define HOLDOFF_MS       120000        /* after instenable: a stale im=1 must not re-enter */
+#define ITS_UID             ((psa_storage_uid_t)0x1E570001u)
+#define TELL_TRIES          3
+#define RESCAN_TIMEOUT_S    60
 
-static __noinit struct install_crumb s_crumb;
-static bool     s_on;
-static bool     s_report_req, s_enable_req;
-static uint32_t s_part_failed;          /* bit per enum install_part */
-static char     s_ir[INSTALL_IR_MAX_LEN + 1];   /* pending ir= value, "" none */
-static char     s_ie[24];               /* pending ie= value, "" none */
-static int64_t  s_holdoff_until_ms;
+static struct install_rec s_rec;
+static bool s_loaded, s_have;           /* storage read; s_rec is from it */
+static bool s_unsaved;                  /* s_rec holds what storage does not */
 
-void install_init(void)
+static struct install_token s_req;      /* the request waiting to be taken up */
+static bool s_pending;
+static uint32_t s_refused_seq;          /* could not be: not asked again */
+
+static bool s_resend;                   /* the server still asks for a request */
+static int64_t s_report_ms = -1;        /* that expired; when last answered */
+
+static bool s_running;
+static bool s_por_boot;                 /* this boot is a power-on reset */
+
+/* The swapped unit's loop. */
+static bool s_modem_up;                 /* the modem library is initialised */
+static bool s_tls_ok;
+static bool s_searching;                /* the radio has been brought up */
+static int64_t s_heard_ms;              /* the server's last answer */
+static char s_told[12];                 /* the status the server was last told */
+static char s_failed_ver[INSTALL_VER_MAX];  /* a download of it failed */
+static struct install_backoff s_backoff;    /* ... and when to try again */
+static bool s_alert_queued;
+
+/* Read before anything clears the register (dbglog.c does, from main). */
+static int reset_cause_read(void)
 {
-    s_on = install_crumb_load(&s_crumb, IS_ENABLED(CONFIG_APP_INSTALL_MODE_DEFAULT)) != 0;
-    install_crumb_store(&s_crumb, s_on);
-    if (s_on) {
-        LOG_INF("installation mode on (at boot)");
-    }
+    uint32_t cause = 0;
+    int err = hwinfo_get_reset_cause(&cause);
+
+    s_por_boot = install_is_por(err, cause);
+    return 0;
 }
 
-bool install_active(void)
-{
-    return s_on;
-}
+SYS_INIT(reset_cause_read, PRE_KERNEL_1, 0);
 
-void install_set(bool on, const char *why)
+/* -- the stored record ----------------------------------------------------- */
+
+static void load(void)
 {
-    if (on == s_on) {
+    if (s_loaded) {
         return;
     }
-    if (on && k_uptime_get() < s_holdoff_until_ms) {
+    s_loaded = true;
+
+    size_t len = 0;
+    psa_status_t st = psa_its_get(ITS_UID, 0, sizeof(s_rec), &s_rec, &len);
+
+    if (st == PSA_SUCCESS && install_rec_valid(&s_rec, len)) {
+        s_have = true;
         return;
     }
-    s_on = on;
-    install_crumb_store(&s_crumb, on);
-    LOG_INF("installation mode %s (%s)", on ? "on" : "off", why);
-    if (on) {
-        alert_drop_queued();
-    } else {
-        s_report_req = s_enable_req = false;
-        s_ir[0] = s_ie[0] = '\0';
+    memset(&s_rec, 0, sizeof(s_rec));
+    if (st != PSA_ERROR_DOES_NOT_EXIST) {
+        LOG_ERR("installation record unreadable (%d, %u bytes)", (int)st,
+                (unsigned)len);
     }
 }
 
-void install_note(enum install_part p, bool ok)
+static bool save(const struct install_rec *r)
 {
-    if (ok) {
-        s_part_failed &= ~BIT(p);
-    } else {
-        s_part_failed |= BIT(p);
-    }
-}
+    psa_status_t st = psa_its_set(ITS_UID, sizeof(*r), r, PSA_STORAGE_FLAG_NONE);
 
-void install_take_token(char *cmd)
-{
-    int v = install_take_im(cmd);
-
-    if (v >= 0) {
-        install_set(v != 0, "server");
-    }
-}
-
-void install_request_report(void) { s_report_req = true; }
-void install_request_enable(void) { s_enable_req = true; }
-
-int install_fields(char *buf, size_t size)
-{
-    int used = 0, n;
-
-    if (!s_on) {
-        return 0;
-    }
-    n = snprintf(buf, size, ",im=1");
-    if (n < 0 || (size_t)n >= size) {
-        return 0;
-    }
-    used = n;
-    if (s_ir[0]) {
-        n = snprintf(buf + used, size - used, ",ir=%s", s_ir);
-        if (n > 0 && (size_t)n < size - used) {
-            used += n;
-        }
-    }
-    if (s_ie[0]) {
-        n = snprintf(buf + used, size - used, ",ie=%s", s_ie);
-        if (n > 0 && (size_t)n < size - used) {
-            used += n;
-        }
-    }
-    return used;
-}
-
-/* The record carried them (or the backlog has it): once each. */
-void install_fields_taken(void)
-{
-    s_ir[0] = '\0';
-    s_ie[0] = '\0';
-}
-
-/* -- the self-test --------------------------------------------------------- */
-
-static int8_t state(bool fitted, bool ok)
-{
-    return !fitted ? INSTALL_NA : ok ? INSTALL_OK : INSTALL_FAIL;
-}
-
-/* Whether the receiver answers (not whether it has a fix).  The built-in one
- * has no way to say beyond its init; the u-blox says what it is. */
-static bool gnss_answers(void)
-{
-    if (s_part_failed & BIT(INSTALL_PART_GNSS)) {
+    if (st != PSA_SUCCESS) {
+        LOG_ERR("installation record not stored: %d", (int)st);
         return false;
     }
-    if (IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_GNSS)) {
-        /* It answers once its version is read; give a receiver that has only
-         * just been powered a few seconds. */
-        for (int i = 0; i < 30 && gnss_module_version()[0] == '\0'; i++) {
-            watchdog_kick();
-            k_msleep(100);
-        }
-        return gnss_module_version()[0] != '\0';
-    }
+    s_rec = *r;
+    s_have = true;
+    s_unsaved = false;
     return true;
 }
 
-static int flash_state(void)
+/* A change that stands for this boot even if it cannot be stored. */
+static void keep(const struct install_rec *r)
 {
-#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
-    uint8_t id[3];
-
-    extflash_park();                    /* reads the ID if nothing has yet */
-    return extflash_boot_check(id) == 0 ? INSTALL_OK : INSTALL_FAIL;
-#else
-    return INSTALL_NA;
-#endif
+    if (!save(r)) {
+        s_rec = *r;
+        s_unsaved = true;
+    }
 }
 
-/* Runs the checks and fills the pending ir= text; raises the summary alert. */
-static void do_report(void)
+static enum install_boot boot_kind(void)
 {
-    signed char rail[HW_RAIL_COUNT];
-    float v = hw_power_available() ? battery_read_voltage() : -1.0f;
-    bool v12 = v >= V12_PRESENT_V;
-    struct install_item it[] = {
-        { "v12",    state(true, v12) },
-        { "ign",    state(true, ignition_read() == 0) },
-        { "gps3v3", 0 }, { "can3v3", 0 }, { "k3v3", 0 }, { "k12v", 0 },
-        { "can",    state(IS_ENABLED(CONFIG_APP_BOARD_HAS_CAN), hw_can_available()) },
-        { "imu",    state(true, accel_available()) },
-        { "ina",    state(true, hw_power_available()) },
-        { "modem",  state(true, modem_is_registered()) },
-        { "gnss",   0 },
-        { "flash",  (int8_t)flash_state() },
-        { "backup", state(IS_ENABLED(CONFIG_APP_GNSS_BACKUP_SUPPLY) && PIN_GNSS_BCKP_EN >= 0,
-                           hw_gnss_backup_is_on()) },
-    };
-    char msg[120];
-
-    /* The rails are tested only with the 12 V there (a unit on the bench with
-     * none cannot be told from a fault); otherwise they read "-".  Entries 2-5
-     * are gps3v3 can3v3 k3v3 k12v in enum hw_rail's order, 10 is gnss. */
-    for (int i = 0; i < HW_RAIL_COUNT; i++) {
-        rail[i] = INSTALL_NA;
-    }
-    if (v12) {
-        hw_rail_check_all(rail);
-    }
-    for (int i = 0; i < HW_RAIL_COUNT; i++) {
-        it[2 + i].state = rail[i];
-    }
-    it[10].state = gnss_answers() ? INSTALL_OK : INSTALL_FAIL;
-
-    install_ir_build(it, ARRAY_SIZE(it), s_ir, sizeof(s_ir));
-    install_summary(it, ARRAY_SIZE(it), msg, sizeof(msg));
-    alert_enqueue_install(msg, 0);
+    load();
+    return install_boot_decide(s_have ? &s_rec : NULL, fota_version_code(),
+                               fota_board_id());
 }
 
-/* -- the poll -------------------------------------------------------------- */
-
-/* One exchange with the server: a status record, the reply, any command in it.
- * Quiet unless something is wrong. */
-static bool poll_once(bool gnss_busy)
+bool install_held_boot(void)
 {
-    if (!modem_is_registered()) {
-        if (modem_unregistered_s() < 0) {
-            modem_radio_up();           /* the modem is off: the search is its own once on */
+    /* Decided once, at the first call (led.c's, before main): a request taken
+     * up later in this boot is not a boot into the mode. */
+    static int held = -1;
+
+    if (held < 0) {
+        held = !APP_HARNESS_BUILD && boot_kind() == INSTALL_BOOT_HOLD;
+        if (held) {
+            struct install_rec r = s_rec;
+
+            /* Stored at once: the next reset will not say it was a power-on. */
+            if (install_note_por(&r, s_por_boot)) {
+                keep(&r);
+            }
         }
+    }
+    return held;
+}
+
+bool install_swapped(void)
+{
+    return install_held_boot() && s_rec.swapped;
+}
+
+void install_boot_complete(void)
+{
+    /* Not while MCUboot could still revert the image: the one it would put
+     * back must find itself still in the mode. */
+    if (s_running || boot_kind() != INSTALL_BOOT_INSTALLED ||
+        fota_image_on_probation()) {
+        return;
+    }
+
+    struct install_rec r = s_rec;
+
+    r.active = 0;
+    if (save(&r)) {
+        LOG_INF("installation complete: running %s on %s", fota_version(),
+                fota_board_id());
+    }
+}
+
+/* -- requests -------------------------------------------------------------- */
+
+void install_take_token(char *cmd)
+{
+    struct install_token t;
+
+    if (!install_take_im(cmd, &t) || s_running) {
+        return;
+    }
+    load();
+
+    const struct install_rec *r = s_have ? &s_rec : NULL;
+
+    if (install_idle_enter(r, &t)) {
+        if (t.seq != s_refused_seq) {
+            s_req = t;
+            s_pending = true;
+        }
+    } else if (!t.on) {
+        s_pending = false;
+    } else if (install_idle_expired(r, &t) &&
+               (s_report_ms < 0 ||
+                k_uptime_get() - s_report_ms >= INSTALL_REPORT_MS)) {
+        s_resend = true;
+    }
+}
+
+void install_report_flush(void)
+{
+    if (s_running) {
+        return;
+    }
+    load();
+    if (!s_have || s_rec.active || !s_rec.expired ||
+        !(s_rec.unsent || s_resend) || !modem_is_registered()) {
+        return;
+    }
+
+    char line[40];
+
+    snprintf(line, sizeof(line), "F,im,%u,expired", (unsigned)s_rec.seq);
+    if (data_send_line(line) != 0) {
+        return;
+    }
+    s_resend = false;
+    s_report_ms = k_uptime_get();
+    if (s_rec.unsent) {
+        struct install_rec r = s_rec;
+
+        r.unsent = 0;
+        (void)save(&r);
+    }
+}
+
+bool install_pending(void)
+{
+    return s_pending;
+}
+
+bool install_running(void)
+{
+    return s_running;
+}
+
+bool install_accept(void)
+{
+    if (!s_pending) {
         return false;
     }
-    /* Held open so the next poll does not pay for a connection, except while
-     * the built-in receiver is searching: an RRC connection that is held
-     * leaves it no radio (the same blindness the drive stream has). */
-    transport_set_streaming(!gnss_busy);
-    stream_keeps_records = false;
-    data_reset();
-    ignition = (char)ignition_read();
-    read_udp_response = true;
-    if (collect_install_data() > 0) {
-        send_data();
-        data_reset();
-        if (pending_server_cmd[0] != '\0') {
-            cmd_run(pending_server_cmd);
-            pending_server_cmd[0] = '\0';
-        }
-        if (alert_count > 0) {
-            alert_send();
-        }
-        if (!last_send_ok) {
-            modem_recover();
-            return false;
-        }
+
+    const struct install_token t = s_req;
+    struct install_rec r;
+    char line[40];
+
+    s_pending = false;
+    install_rec_enter(&r, &t, fota_version_code(), fota_board_id());
+    if (save(&r)) {
+        LOG_INF("installation mode on: configured board %s", t.board);
         return true;
+    }
+    /* One that did not get out is said again when a reply next asks. */
+    snprintf(line, sizeof(line), "F,im,%u,error", (unsigned)t.seq);
+    if (data_send_line(line) == 0) {
+        s_refused_seq = t.seq;
     }
     return false;
 }
 
-/* Waits out the rest of a poll interval; ends early when the mode changes or a
- * command asks for work. */
-static void wait_until(int64_t t_ms)
-{
-    while (s_on && !s_report_req && !s_enable_req && k_uptime_get() < t_ms) {
-        watchdog_kick();
-        jobs_service();
-        if (power_reboot) {
-            reboot_now();
-        }
-        k_msleep(100);
-    }
-}
+/* -- the server ------------------------------------------------------------ */
 
-/* instenable.  Returns when it has an outcome (or the mode ended). */
-static void do_enable(void (*retry)(void))
+/* One line as its own datagram, and the reply to it.  Returns the reply's
+ * length, or -1 when none came.  Sent with transport_send() rather than
+ * data_send_line(), which logs every line: there is one of these a minute. */
+static int exchange(const char *line, char *resp, size_t size)
 {
-    const bool builtin = !IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_GNSS);
-    int64_t deadline = k_uptime_get() + (int64_t)INSTALL_FIX_S * 1000;
-    int64_t next_poll = k_uptime_get();
-    const char *fail = "nofix";
-    struct gnss_fix fix = {0};
-    bool got = false;
-
-    if (s_part_failed & BIT(INSTALL_PART_GNSS)) {
-        fail = "gnssfail";
-        goto done;
-    }
-    if (builtin) {
-        gnss_stop();
-        gnss_start();
-    }
-    collect_fix_wait_ms = 1000;         /* running out of a wait is not a fault here */
-    while (s_on && k_uptime_get() < deadline) {
+    for (int i = 0; i < TELL_TRIES; i++) {
         watchdog_kick();
-        if (k_uptime_get() >= next_poll) {
-            if (retry) {
-                retry();
-            }
-            poll_once(builtin);
-            if (s_report_req) {
-                s_report_req = false;
-                do_report();
-            }
-            next_poll = k_uptime_get() + POLL_MS;
+        if (transport_send((const uint8_t *)line, strlen(line)) != 0) {
+            k_msleep(2000);
             continue;
         }
-        int wait = (int)MIN(next_poll - k_uptime_get(), 2000);
+        int n = transport_recv_response(resp, size, RESPONSE_TIMEOUT_MS);
 
-        fix.valid = false;
-        int err = gnss_collect(wait, &fix);
-
-        if (err == 0 && fix.valid) {
-            g_gnss = fix;
-            got = true;
-            break;
-        }
-        if (err == -ENODEV || err == -EIO) {
-            fail = "gnssfail";
-            break;
-        }
-        if (err == -EINTR) {
-            k_msleep(200);              /* the key turned: the wait ends at once */
+        watchdog_kick();
+        if (n > 0) {
+            s_heard_ms = k_uptime_get();
+            return n;
         }
     }
-    collect_fix_wait_ms = 0;
-    if (builtin) {
-        gnss_stop();
-    }
-    if (!s_on) {
+    return -1;
+}
+
+static void modem_down(void)
+{
+    if (!s_modem_up) {
         return;
     }
-done:
-    if (got) {
-        snprintf(s_ie, sizeof(s_ie), "1");
-    } else {
-        snprintf(s_ie, sizeof(s_ie), "0:%s", fail);
+    transport_close();
+    transport_teardown();
+    modem_power_off();
+}
+
+static FUNC_NORETURN void restart(void)
+{
+    modem_down();
+    LOG_PANIC();
+    sys_reboot(SYS_REBOOT_COLD);
+}
+
+/* Out of the mode and restart: normal operation from the next boot.  Returns
+ * only if that cannot be stored; a restart would come straight back. */
+static void leave(const char *why)
+{
+    struct install_rec r = s_rec;
+
+    r.active = 0;
+    if (!save(&r)) {
+        return;
     }
-    /* The record that carries it must actually go: a link that is down for
-     * the moment is waited out a little, and the outcome stays pending. */
-    for (int i = 0; i < 6 && s_on && s_ie[0] && !poll_once(false); i++) {
-        for (int w = 0; w < 50; w++) {
-            watchdog_kick();
-            k_msleep(100);
+    LOG_INF("installation mode off (%s): restarting", why);
+    restart();
+}
+
+static void status_line(char *line, size_t size, const char *status,
+                        const char *ver)
+{
+    snprintf(line, size, "F,im,%u,%s%s%s", (unsigned)s_rec.seq, status,
+             ver && ver[0] ? "," : "", ver ? ver : "");
+}
+
+/* One status to the server, "F,im,<seq>,<status>[,<version>]".  True when it
+ * answered that the mode stands, with *t its token if wanted and the record
+ * following whatever request and board that names.  A cancellation in the
+ * answer restarts the unit from here.  False for no answer, or one without
+ * im= (a server that does not know the mode). */
+static bool tell(const char *status, const char *ver, struct install_token *t)
+{
+    static char resp[256];      /* static: see s_reply in transport.c */
+    struct install_token got;
+    char line[48];
+
+    status_line(line, sizeof(line), status, ver);
+    if (exchange(line, resp, sizeof(resp)) < 0 ||
+        install_reply_token(resp, &got) != 1) {
+        return false;
+    }
+    if (!got.on) {
+        status_line(line, sizeof(line), "cancelled", NULL);
+        (void)exchange(line, resp, sizeof(resp));
+        leave("cancelled by the server");
+        return false;
+    }
+
+    struct install_rec r = s_rec;
+
+    if (install_rec_follow(&r, &got)) {
+        keep(&r);
+        s_told[0] = '\0';
+        s_failed_ver[0] = '\0';
+        memset(&s_backoff, 0, sizeof(s_backoff));
+        LOG_INF("installation: configured board now %s", s_rec.target);
+    }
+    if (t) {
+        *t = got;
+    }
+    return true;
+}
+
+/* -- the hour's sleep ------------------------------------------------------ */
+
+/* No wake source: the caller has parked the board, and nothing is armed. */
+static FUNC_NORETURN void sleep_run(void)
+{
+    LOG_INF("installation: asleep for %d min, power cycle to change the board",
+            INSTALL_SLEEP_MS / 60000);
+
+    int64_t until = k_uptime_get() + INSTALL_SLEEP_MS;
+
+    for (;;) {
+        int64_t left = until - k_uptime_get();
+
+        if (left <= 0) {
+            struct install_rec r = s_rec;
+
+            install_rec_expire(&r);
+            if (save(&r)) {
+                break;
+            }
+            until = k_uptime_get() + INSTALL_CHECK_MS;  /* try again */
+            continue;
+        }
+        /* The same board is still under the module: release the expander's
+         * interrupt, which would otherwise draw through its pull-up. */
+        io_exp_int_clear();
+        console_suspend();
+        k_msleep((int)MIN(left, WATCHDOG_SLEEP_SLICE_S * 1000));
+        watchdog_kick();
+    }
+    console_resume();
+    LOG_INF("installation mode expired: restarting");
+    restart();
+}
+
+/* -- after the power cycle ------------------------------------------------- */
+
+/* The modem only.  Brought up once; after that a lost registration is the
+ * modem's own search to find again. */
+static bool link_up(void)
+{
+    if (!s_modem_up) {
+        if (modem_init()) {
+            return false;
+        }
+        s_modem_up = true;
+    }
+    if (g_settings.imei[0] == '\0') {
+        char imei[32] = {0};
+
+        if (modem_get_imei(imei, sizeof(imei)) == 0) {
+            strncpy(g_settings.imei, imei, sizeof(g_settings.imei) - 1);
         }
     }
-    s_enable_req = false;
-    if (got && s_on && s_ie[0] == '\0') {
-        s_holdoff_until_ms = k_uptime_get() + HOLDOFF_MS;
-        install_set(false, "fix obtained");
+    if (!s_tls_ok) {
+        if (modem_provision_tls()) {
+            return false;
+        }
+        s_tls_ok = true;
+    }
+    if (!s_searching) {
+        int err = modem_connect();      /* -ETIMEDOUT: left searching */
+
+        s_searching = err == 0 || err == -ETIMEDOUT;
+    }
+    return modem_is_registered();
+}
+
+/* Sends what is queued, and notes when this request's alert has arrived. */
+static void send_alerts(void)
+{
+    (void)alert_send_standalone();
+    if (s_alert_queued && alert_count == 0 && alert_unanswered() == 0) {
+        struct install_rec r = s_rec;
+
+        s_alert_queued = false;
+        r.alerted = 1;
+        keep(&r);
     }
 }
 
-void install_run(void (*retry)(void))
+/* This look could not install.  The server is told when that changes, and a
+ * person once for each request. */
+static void not_installed(const char *status, const char *ver)
 {
-    const bool builtin = !IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_GNSS);
+    const uint32_t seq = s_rec.seq;
 
-    /* The built-in receiver and LTE share one radio: it stays off until a fix
-     * is asked for. */
-    if (builtin && !(s_part_failed & BIT(INSTALL_PART_GNSS))) {
-        gnss_stop();
+    if (strcmp(s_told, status) != 0) {
+        LOG_WRN("installation: %s for %s %s", status, s_rec.target,
+                ver ? ver : "");
+        if (tell(status, ver, NULL) && s_rec.seq == seq) {
+            strncpy(s_told, status, sizeof(s_told) - 1);
+        }
+    }
+    if (s_rec.seq == seq && !s_rec.alerted && !s_alert_queued) {
+        char msg[96];
+
+        snprintf(msg, sizeof(msg),
+                 "installation: cannot install for %s (%s), checking every "
+                 "minute", s_rec.target, status);
+        alert_enqueue(msg, 0);
+        s_alert_queued = true;
+    }
+    send_alerts();
+}
+
+/* One look for the firmware of the configured board. */
+static void check(void)
+{
+    /* The image installed last time did not start and was reverted. */
+    if (s_rec.report && s_rec.staged) {
+        fota_report_failed(s_rec.staged);
+    }
+    fota_report_flush();
+    if (s_rec.report && !fota_report_pending()) {
+        struct install_rec r = s_rec;
+
+        r.report = 0;
+        keep(&r);
+    }
+    send_alerts();
+
+    /* Nothing is downloaded without the server's word that the mode stands. */
+    struct install_token t;
+
+    if (!tell("check", NULL, &t)) {
+        return;
+    }
+    if (IS_ENABLED(CONFIG_APP_FOTA_INHIBIT)) {
+        not_installed("inhibit", NULL);
+        return;
     }
 
-    while (s_on) {
-        int64_t t0 = k_uptime_get();
-
-        watchdog_kick();
-        if (retry) {
-            retry();
-        }
-        poll_once(false);
-        if (!s_on) {
-            break;
-        }
-        if (s_report_req) {
-            s_report_req = false;
-            do_report();
-            continue;                   /* the next record carries it, at once */
-        }
-        if (s_enable_req) {
-            s_enable_req = false;
-            do_enable(retry);
-            continue;
-        }
-        wait_until(t0 + POLL_MS);
+    /* Its download failed not long ago: not even the manifest is asked for. */
+    if (install_backoff_waits(&s_backoff, t.ver, k_uptime_get())) {
+        not_installed("failed", t.ver);
+        return;
     }
 
-    /* Back to the tracker: the connection goes back to the sends' own use and
-     * the receiver to what the normal states expect of it. */
+    uint32_t avail = 0;
+    char ver[INSTALL_VER_MAX] = "";
+    int found = fota_install_look(&s_rec, t.ver, &avail, ver, sizeof(ver));
+
+    if (found < 0) {
+        not_installed("failed", NULL);
+        return;
+    }
+    switch ((enum install_img)found) {
+    case INSTALL_IMG_NONE:
+        not_installed("noimage", NULL);
+        return;
+    case INSTALL_IMG_BLOCKED:
+        not_installed("blocked", ver);
+        return;
+    case INSTALL_IMG_CURRENT: {
+        /* The server ends the mode when it hears the board from the next
+         * boot, having been told this. */
+        const uint32_t seq = s_rec.seq;
+
+        if (tell("done", ver, NULL) && s_rec.seq == seq) {
+            leave("already running the configured board's firmware");
+        }
+        return;
+    }
+    case INSTALL_IMG_INSTALL:
+        break;
+    }
+
+    const uint32_t seq = s_rec.seq;
+    const bool retry = strcmp(s_failed_ver, ver) == 0;
+
+    /* Once for each version, not for each retry.  The answer can cancel, or
+     * name another board: then not this image. */
+    if (!retry) {
+        LOG_INF("installation: downloading %s for %s", ver, s_rec.target);
+        (void)tell("update", ver, NULL);
+        s_told[0] = '\0';       /* whatever comes of it is news again */
+        if (s_rec.seq != seq) {
+            return;
+        }
+    }
+    transport_close();          /* the download has the modem to itself */
+    if (fota_install_download(avail)) {
+        strncpy(s_failed_ver, ver, sizeof(s_failed_ver) - 1);
+        install_backoff_failed(&s_backoff, t.ver, k_uptime_get());
+        not_installed("failed", ver);
+        return;
+    }
+    memset(&s_backoff, 0, sizeof(s_backoff));
+
+    /* The image is staged: remembered, so that finding this image running
+     * again after the restart means the new one was reverted.  The next boot
+     * swaps it in whatever happens now, so no answer is acted on. */
+    struct install_rec r = s_rec;
+    static char resp[256];
+    char line[64];
+
+    install_rec_staged(&r, avail);
+    keep(&r);
+    LOG_INF("installation: %s staged, restarting", ver);
+    if (retry) {
+        status_line(line, sizeof(line), "update", ver);
+        (void)exchange(line, resp, sizeof(resp));
+    }
+    snprintf(line, sizeof(line), "F,fota,staged,%s,%s", ver, fota_version());
+    (void)exchange(line, resp, sizeof(resp));
+    restart();
+}
+
+static FUNC_NORETURN void swapped_run(void)
+{
+    LOG_INF("installation: power cycled, looking for firmware for %s",
+            s_rec.target);
     transport_set_streaming(false);
-    if (!(s_part_failed & BIT(INSTALL_PART_GNSS))) {
-        gnss_resume();
+    s_heard_ms = k_uptime_get();
+
+    for (;;) {
+        watchdog_kick();
+        if (s_unsaved) {
+            struct install_rec r = s_rec;
+
+            keep(&r);
+        }
+
+        bool up = link_up();
+
+        if (up) {
+            check();
+        }
+        if (k_uptime_get() - s_heard_ms >= INSTALL_RESCAN_MS) {
+            s_heard_ms = k_uptime_get();
+            if (modem_is_registered()) {
+                LOG_WRN("installation: nothing from the server, searching "
+                        "again");
+                transport_teardown();
+                (void)modem_rescan_plmn(RESCAN_TIMEOUT_S);
+            } else if (s_modem_up) {
+                (void)modem_radio_up();     /* if something took it down */
+            }
+        }
+        /* A minute, cut short by a first registration. */
+        for (int ms = 0; ms < INSTALL_CHECK_MS; ms += 1000) {
+            k_msleep(1000);
+            watchdog_kick();
+            if (!up && modem_is_registered()) {
+                break;
+            }
+        }
     }
+}
+
+FUNC_NORETURN void install_run(bool first)
+{
+    load();
+    s_running = true;
+    s_pending = false;
+
+    if (s_rec.swapped) {
+        swapped_run();
+    }
+    /* Entered just now, still registered: say the unit is going to sleep. */
+    if (first) {
+        s_modem_up = true;
+        transport_set_streaming(false);
+        if (modem_is_registered()) {
+            (void)tell("wait", NULL, NULL);
+        }
+        modem_down();
+    }
+    sleep_run();
 }

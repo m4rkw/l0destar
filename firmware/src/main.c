@@ -257,7 +257,7 @@ static const struct device *const s_console_dev = NULL;
 #endif
 static bool s_console_on = true;
 
-static void console_suspend(void)
+void console_suspend(void)
 {
     if (!s_console_on || s_console_dev == NULL ||
         !device_is_ready(s_console_dev)) {
@@ -282,7 +282,7 @@ static void console_suspend(void)
     s_console_on = false;
 }
 
-static void console_resume(void)
+void console_resume(void)
 {
     if (s_console_on || s_console_dev == NULL ||
         !device_is_ready(s_console_dev)) {
@@ -1648,18 +1648,11 @@ static void do_sleep(void)
     for (;;) {
         watchdog_kick();
 
-        /* Installation mode switched on by a reply during the last pass: stop
-         * sleeping.  Same set-up as a key wake; install_run() takes over from
-         * the main loop. */
-        if (install_active()) {
+        /* Installation mode asked for by a reply during the last pass: the
+         * main loop takes it up. */
+        if (install_pending()) {
             console_resume();
             atomic_set(&s_report_owed, 0);
-            ign_irq_disable();
-            bkp_irq_disable();
-            accel_irq_disable();
-            hw_power_wake();
-            hw_aux_power_on();
-            led_on();
             s_state = STATE_IDLE;
             return;
         }
@@ -2535,6 +2528,7 @@ static void do_sleep(void)
              * for another one: a unit that goes straight back to sleep
              * after a revert would otherwise never get the report out. */
             fota_report_flush();
+            install_report_flush();
 
             /* Run a server-indicated update now, while the modem is still
              * registered and GNSS is already stopped: the response that was
@@ -2942,9 +2936,9 @@ static void do_ignition_sleep(void)
                 }
                 fota_check(FOTA_CTX_AWAKE);
 
-                /* Or switched installation mode on: the main loop picks it up.
+                /* Or asked for installation mode: the main loop takes it up.
                  * The same way out for an engine the record found running. */
-                if (install_active() || engine_running) {
+                if (install_pending() || engine_running) {
                     ign_sleep_leave(down, accel_low);
                     s_state = STATE_IDLE;
                     return;
@@ -2998,22 +2992,6 @@ static struct kline_discovery kline_boot_disc;
  * are still there. */
 #endif
 
-/* Builds that run a bench harness in place of the tracker.  They wait in loops
- * that never feed the watchdog, and a missed feed resets the SoC (watchdog.c),
- * so main() arms it for the tracker only. */
-#define APP_HARNESS_BUILD                         \
-    (IS_ENABLED(CONFIG_APP_PROVISION_MODE)   ||   \
-     IS_ENABLED(CONFIG_APP_BOARD_TEST)       ||   \
-     IS_ENABLED(CONFIG_APP_KLINE_DISCOVER)   ||   \
-     IS_ENABLED(CONFIG_APP_KLINE_TEST)       ||   \
-     IS_ENABLED(CONFIG_APP_CAN_TEST)         ||   \
-     IS_ENABLED(CONFIG_APP_CAN_BENCH)        ||   \
-     IS_ENABLED(CONFIG_APP_ACCEL_TEST)       ||   \
-     IS_ENABLED(CONFIG_APP_VOLTAGE_TEST)     ||   \
-     IS_ENABLED(CONFIG_APP_L_SENSE_TEST)     ||   \
-     IS_ENABLED(CONFIG_APP_IGN_TEST)         ||   \
-     IS_ENABLED(CONFIG_APP_LTE_POWER_TEST))
-
 /* Every datagram and the update check carry the IMEI.  Reading it needs no
  * network. */
 static void read_imei(void)
@@ -3027,36 +3005,77 @@ static void read_imei(void)
 }
 
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-/* Installation mode: bring-up steps that failed at boot and are tried again
- * from its loop, every 30 s, each on its own (a failed one never stops the
- * rest).  Set by main(); only ever true with the mode on. */
-static bool s_bu_modem_failed, s_bu_tls_failed, s_bu_gnss_failed;
-
-static void install_bringup_retry(void)
+/* Installation mode's parking of a board that has had no bring-up: a reset that
+ * was not a power-on, during the mode's hour.  The board under the module is
+ * still this image's own, and the reset left its enables undriven. */
+static void install_park_after_reset(void)
 {
-    static int64_t last_ms;
-
-    if (k_uptime_get() - last_ms < 30000) {
+    if (hw_gpio_init()) {
         return;
     }
-    last_ms = k_uptime_get();
-    if (s_bu_modem_failed && modem_init() == 0) {
-        modem_on_registered(on_registered);
-        s_bu_modem_failed = false;
-        s_bu_tls_failed = true;             /* never tried without a modem */
-        install_note(INSTALL_PART_MODEM, true);
+    hw_domain_init();
+    hw_gnss_backup_drop();
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+    extio_init();
+#endif
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
+    extflash_init();            /* into deep power-down */
+#endif
+    if (hw_power_init() == 0) {
+        hw_power_shutdown();
     }
-    if (!s_bu_modem_failed && g_settings.imei[0] == '\0') {
-        read_imei();
+    if (hw_accel_init() == 0) {
+        accel_power_down();
     }
-    if (!s_bu_modem_failed && s_bu_tls_failed && modem_provision_tls() == 0) {
-        s_bu_tls_failed = false;
-        install_note(INSTALL_PART_TLS, true);
+    io_exp_int_clear();
+}
+
+/* A request for installation mode, taken up while the tracker is running: say
+ * what is still owed, put every part of the board into its off state, and hand
+ * over to install_run(), which leaves only by restarting.  Everything here is
+ * safe to do to hardware already off, since the request can come in from the
+ * sleep loop. */
+static void install_start(void)
+{
+    console_resume();
+    if (!install_accept()) {
+        return;
     }
-    if (s_bu_gnss_failed && gnss_init() == 0) {
-        s_bu_gnss_failed = false;
-        install_note(INSTALL_PART_GNSS, true);
+    /* While the modem is up and the flash backlog can still be read.  The
+     * sleep loop may have powered it off since the reply that asked. */
+    gnss_stop();
+    if (!modem_is_registered()) {
+        (void)modem_connect();
     }
+    (void)alert_send_standalone();
+    databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_PARKED_MS, NULL);
+
+    atomic_set(&s_report_owed, 0);
+    crash_irq_disable();
+    accel_irq_disable();        /* INT1 off, routing cleared ... */
+    accel_power_down();         /* ... and both sensors in power-down */
+    bkp_irq_disable();
+    ign_irq_disable();
+    hw_can_power_off();
+#if IS_ENABLED(CONFIG_APP_KLINE_OBD)
+    obd_close();                /* StopCommunication before the rails go */
+#endif
+    proge_mode_off();
+    hw_aux_power_off();
+    hw_domain_all_off();
+    hw_gnss_backup_drop();
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+    extio_set(1, false);
+    extio_set(2, false);
+#endif
+    led_all_off();
+    led_enable(false);
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
+    extflash_park();
+#endif
+    hw_power_shutdown();
+    io_exp_int_clear();
+    install_run(true);
 }
 #endif
 
@@ -3101,10 +3120,6 @@ int main(void)
         watchdog_init();
     }
 
-    /* Installation mode: the retained note, or the compiled default.  Before
-     * anything can queue an alert, which the mode drops. */
-    install_init();
-
     /* Before anything tries to update again: work out whether the update
      * staged before the last reboot is the one now running.  It queues an
      * alert and a line for the server if MCUboot reverted it, which is what
@@ -3130,6 +3145,20 @@ int main(void)
         return 0;
     }
     settings_load();
+
+#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
+    /* Restarted in installation mode.  After a power cycle the carrier board
+     * may have been changed, and this image was built for the old one, so
+     * nothing below here runs -- no GPIO set up, no rail, expander, flash chip
+     * or sensor (led.c held back the LEDs).  After any other reset the board is
+     * the same one, and is only parked again.  Never returns. */
+    if (install_held_boot()) {
+        if (!install_swapped()) {
+            install_park_after_reset();
+        }
+        install_run(false);
+    }
+#endif
 
     if (hw_gpio_init()) {
         LOG_ERR("gpio init failed — halting");
@@ -3297,58 +3326,30 @@ int main(void)
             ignition_read() == 0 ? "ON" : "OFF",
             (double)battery_read_voltage());
 
-    /* Installation mode: a part that does not come up is noted and the rest
-     * carries on (retried from the mode's loop), where otherwise the unit
-     * gives up here. */
-    bool modem_ok = true;
-
     if (modem_init()) {
         LOG_ERR("modem init failed");
-        if (!install_active()) {
-            return 0;
-        }
-        modem_ok = false;
-#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-        s_bu_modem_failed = s_bu_tls_failed = true;
-#endif
-        install_note(INSTALL_PART_MODEM, false);
-    } else {
-        modem_on_registered(on_registered);
-        /* Before connecting: a modem that registers after the start-up wait
-         * would otherwise leave the IMEI unset, and every send dropped, for
-         * the whole boot. */
-        read_imei();
-        if (modem_provision_tls()) {
-            LOG_ERR("TLS provisioning failed");
-            if (!install_active()) {
-                return 0;
-            }
-#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-            s_bu_tls_failed = true;
-#endif
-            install_note(INSTALL_PART_TLS, false);
-        }
+        return 0;
     }
-    bool gnss_ok = true;
-
+    modem_on_registered(on_registered);
+    /* Before connecting: a modem that registers after the start-up wait would
+     * otherwise leave the IMEI unset, and every send dropped, for the whole
+     * boot. */
+    read_imei();
+    if (modem_provision_tls()) {
+        LOG_ERR("TLS provisioning failed");
+        return 0;
+    }
     if (gnss_init()) {
         LOG_ERR("gnss init failed");
-        if (!install_active()) {
-            return 0;
-        }
-        gnss_ok = false;
-#if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-        s_bu_gnss_failed = true;
-#endif
-        install_note(INSTALL_PART_GNSS, false);
+        return 0;
     }
     /* The external receiver (v4.0) has no assistance to fetch. */
-    if (gnss_ok && !IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_GNSS) && agnss_init()) {
+    if (!IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_GNSS) && agnss_init()) {
         LOG_WRN("A-GNSS init failed — will run without assistance");
     }
 
     led_boot_animation();
-    if (modem_ok && modem_connect() == 0) {
+    if (modem_connect() == 0) {
         if (g_settings.imei[0] == '\0') {
             read_imei();   /* the read above failed */
         }
@@ -3391,7 +3392,7 @@ int main(void)
         LOG_INF("no network yet — skipping A-GNSS, GNSS will ask later");
     }
 
-    if (s_state != STATE_SLEEP && gnss_ok) {
+    if (s_state != STATE_SLEEP) {
         gnss_start();
     }
 
@@ -3417,6 +3418,9 @@ int main(void)
      * swapped image has proved itself enough to keep.  Until this runs, an
      * update is still on probation and MCUboot reverts it on the next boot. */
     fota_confirm_image();
+    /* An installation that brought this image here is over, now that it will
+     * not be reverted. */
+    install_boot_complete();
 
     /* The one unconditional update check: power-on.  Later checks only run
      * when a telemetry response advertises a newer version (fota=<ver>).
@@ -3433,12 +3437,10 @@ int main(void)
     for (;;) {
         watchdog_kick();
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
-        /* Installation mode takes over everything below until the server
-         * switches it off (install.c); then the tracker starts from idle. */
-        if (install_active()) {
-            install_run(install_bringup_retry);
-            s_state = STATE_IDLE;
-            continue;
+        /* Asked for by a reply (install.c): taken up here, between states.
+         * Returns only if it was refused. */
+        if (install_pending()) {
+            install_start();
         }
 #endif
         crash_check();
@@ -3455,6 +3457,7 @@ int main(void)
          * pending, which is every iteration but the ones after a revert. */
         if (network_ready) {
             fota_report_flush();
+            install_report_flush();
         }
 #if IS_ENABLED(CONFIG_APP_KLINE_OBD)
         /* The RPM sampler covers the GPS fix wait; this covers everything
@@ -3497,6 +3500,7 @@ int main(void)
                     s_unregistered_ms = 0;
                     LOG_INF("network ready");
                     fota_report_flush();
+                    install_report_flush();
                 } else if (ignition == 0) {
                     network_retry_tick();
 
@@ -3682,7 +3686,7 @@ int main(void)
              * stay awake for once the driver has had time to start it. */
             if (ignition == 0 && previous_ignition == 0 && !engine_running &&
                 last_send_ok && network_ready && have_position() &&
-                s_buffered_records == 0 && !install_active() &&
+                s_buffered_records == 0 &&
                 k_uptime_get() - s_last_send_ms >= IGN_SLEEP_GRACE_MS) {
                 s_state = STATE_IGNITION_SLEEP;
                 break;

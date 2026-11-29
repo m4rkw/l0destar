@@ -203,12 +203,21 @@ CREATE TABLE `device` (
   -- use (override, else built) as tunables.
   `tunables_built`        VARCHAR(400) DEFAULT NULL,
 
-  -- Installation mode: a unit being fitted (no 12 V or antenna assumed).
-  -- install_report / install_enable are the JSON of its last check (ir=) and
-  -- last enable outcome (ie=); a successful enable clears install_mode.
-  `install_mode`   TINYINT(1)   NOT NULL DEFAULT 0,
-  `install_report` TEXT         DEFAULT NULL,
-  `install_enable` TEXT         DEFAULT NULL,
+  -- Installation mode (changing the carrier board).  board_config is the
+  -- board configured for the unit, set from the API; `board` above is the one
+  -- it reports.  While install_mode is set, replies carry
+  -- im=<install_seq>:<board_config>; install_status is what the unit last said
+  -- of that request (F,im), or 'done', 'cancelling' or 'cancelled', and
+  -- install_ack_at when it was last heard from in the mode (NULL once it has
+  -- left).  fota_inhibit is fi= from the unit: 1 = its build takes no updates,
+  -- NULL = it has not said.
+  `board_config`      VARCHAR(32)  DEFAULT NULL,
+  `install_mode`      TINYINT(1)   NOT NULL DEFAULT 0,
+  `install_seq`       INT UNSIGNED DEFAULT NULL,
+  `install_status`    VARCHAR(12)  DEFAULT NULL,
+  `install_status_at` DATETIME     DEFAULT NULL,
+  `install_ack_at`    DATETIME     DEFAULT NULL,
+  `fota_inhibit`      TINYINT(1)   DEFAULT NULL,
 
   -- Wear of the external flash log (fc=), as last reported.
   `flash_cycles`  INT UNSIGNED  DEFAULT NULL COMMENT 'fc=: erase cycles of the flash log''s most used sector, as last reported',

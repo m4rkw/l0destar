@@ -51,6 +51,8 @@ int  hw_domain_init(void);
  * hw_domain_faulted() reports the fault (already logged and alerted). */
 int  hw_domain_request(enum hw_domain d, uint8_t user);
 void hw_domain_release(enum hw_domain d, uint8_t user);
+/* Every domain released, whoever holds it: installation mode's parking. */
+void hw_domain_all_off(void);
 bool hw_domain_is_on(enum hw_domain d);
 bool hw_domain_faulted(enum hw_domain d);
 bool hw_domain_fitted(enum hw_domain d);   /* has an enable pin on this board */

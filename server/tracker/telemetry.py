@@ -62,7 +62,7 @@ import threading
 import time
 
 from . import (config, db, deadreckon, deltarec, device_events, firmware,
-               interval_schedule, logs, notify, obd, reply_policy)
+               install, interval_schedule, logs, notify, obd, reply_policy)
 
 # Fixed fields, in wire order, named for the columns they are stored in.  The
 # eleventh is seconds since boot on current firmware; its column kept the
@@ -86,6 +86,7 @@ EXTRA_KEYS = {
     'ma':  'movement_alarm',
     'fw':  'fw',                 # running firmware version, e.g. 0.4.12
     'bd':  'board',              # board the running build is for, e.g. v4.0p1+kline
+    'fi':  'fota_inhibit',       # beside bd=: 1 = the build takes no updates
     'mcc': 'mcc',
     'mnc': 'mnc',
     'lac': 'lac',
@@ -252,14 +253,6 @@ def parse_csv_line(line):
             continue
         if extra.startswith('rst='):
             data['rst'] = extra[4:]
-            continue
-        if extra.startswith('ir='):
-            # Installation check, name:state pairs joined by ';', taken whole.
-            data['install_report'] = extra[3:]
-            continue
-        if extra.startswith('ie='):
-            # Installation enable outcome: 1, or 0:<reason>.
-            data['install_enable'] = extra[3:]
             continue
         if extra.startswith('fc='):
             # Erase cycles of the flash log's most used sector (flash backlog).
@@ -1501,6 +1494,15 @@ def process_record(data, device, ip, database=None):
             [value for _, value in updates] + [device['id']],
         )
 
+    # An installation ends when a record says the unit is the configured
+    # board.  Looked at before the row takes the new board below.
+    if not history:
+        try:
+            _note_install(database, device, data)
+        except Exception:
+            logs.app.exception('install update failed for %s',
+                               device.get('imei'))
+
     # And the version it is running, on the same terms: a late record can
     # carry the one before an update.
     if not history:
@@ -1514,13 +1516,6 @@ def process_record(data, device, ip, database=None):
             _note_tunables_built(database, device, data['tunables_built'])
         except Exception:
             logs.app.exception('tunables_built update failed for %s',
-                               device.get('imei'))
-
-    if ('install_report' in data or 'install_enable' in data) and not history:
-        try:
-            _note_install(database, device, data)
-        except Exception:
-            logs.app.exception('install update failed for %s',
                                device.get('imei'))
 
     # The scan result is a fact about the car, so a late copy is kept too: the
@@ -1559,90 +1554,22 @@ def process_record(data, device, ip, database=None):
     return None
 
 
-_INSTALL_NAME_RE = re.compile(r'^[a-z0-9]{1,8}$')
-INSTALL_MAX_CHECKS = 20
-
-
-def parse_install_report(text):
-    """The checks in an ir= value ('v12:1;ign:0;k12v:-') as a list of
-    {name, ok} (ok True, False or None for not fitted), or None when the
-    value does not parse.  Names are short lowercase words; anything else is
-    refused rather than stored."""
-    if not text or len(text) > 200:
-        return None
-    checks = []
-    for pair in text.split(';'):
-        name, sep, state = pair.partition(':')
-        if (not sep or not _INSTALL_NAME_RE.match(name)
-                or state not in ('1', '0', '-')
-                or len(checks) >= INSTALL_MAX_CHECKS):
-            return None
-        checks.append({'name': name,
-                       'ok': None if state == '-' else state == '1'})
-    return checks or None
-
-
-def parse_install_enable(text):
-    """(ok, detail) from an ie= value ('1' or '0:nofix'), or None."""
-    if text == '1':
-        return True, None
-    if text.startswith('0') and (len(text) == 1 or text[1] == ':'):
-        detail = text[2:]
-        if re.fullmatch(r'[a-z0-9_ ]{0,24}', detail):
-            return False, detail or None
-    return None
-
-
-def install_state(device):
-    """(install_mode, report, enable) as the API shows them: a bool and the
-    two stored JSON objects (None where there is none or it does not parse)."""
-    def load(column):
-        try:
-            value = json.loads(device.get(column) or 'null')
-        except ValueError:
-            return None
-        return value if isinstance(value, dict) else None
-    return (bool(device.get('install_mode')), load('install_report'),
-            load('install_enable'))
-
-
 def _note_install(database, device, data):
-    """File an installation check (ir=) or an enable outcome (ie=) on the
-    device row, and say so in the event log.  A successful enable ends the
-    mode, as the unit does."""
-    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    if 'install_report' in data:
-        checks = parse_install_report(data['install_report'])
-        if checks is not None:
-            text = json.dumps({'at': now, 'checks': checks})
-            database.query('UPDATE `device` SET `install_report` = %s '
-                           'WHERE `id` = %s', (text, device['id']))
-            device['install_report'] = text
-            bad = [c['name'] for c in checks if c['ok'] is False]
-            device_events.record(
-                database, device['id'], 'result',
-                'Install check: %d ok%s' % (
-                    sum(1 for c in checks if c['ok']),
-                    ', failed: ' + ' '.join(bad) if bad else ''))
-    if 'install_enable' in data:
-        outcome = parse_install_enable(data['install_enable'])
-        if outcome is not None:
-            ok, detail = outcome
-            text = json.dumps({'at': now, 'ok': ok, 'detail': detail})
-            if ok:
-                database.query('UPDATE `device` SET `install_enable` = %s, '
-                               '`install_mode` = 0 WHERE `id` = %s',
-                               (text, device['id']))
-                device['install_mode'] = 0
-            else:
-                database.query('UPDATE `device` SET `install_enable` = %s '
-                               'WHERE `id` = %s', (text, device['id']))
-            device['install_enable'] = text
-            device_events.record(
-                database, device['id'], 'result',
-                'Install enable: fix ok, installation mode off' if ok
-                else 'Install enable: no fix%s' % (
-                    ' (%s)' % detail if detail else ''))
+    """What a live record that names its board (bd=) says about updates: whether
+    the build takes them (fi=; unknown for firmware that does not say), and,
+    for a unit in installation mode, that it is now the configured board."""
+    board = data.get('board')
+    if board is None or not BOARD_RE.match(board):
+        return
+    inhibit = {'0': 0, '1': 1}.get(data.get('fota_inhibit'))
+    if inhibit != device.get('fota_inhibit'):
+        database.query('UPDATE `device` SET `fota_inhibit` = %s '
+                       'WHERE `id` = %s', (inhibit, device['id']))
+        device['fota_inhibit'] = inhibit
+    if install.completes(device, board):
+        install.complete(database, device, board)
+    elif install.holds_commands(device):
+        install.left(database, device)
 
 
 def _has_obd_values(entry):
@@ -1901,7 +1828,8 @@ def _notify_report(device, title, body):
 
 # -- response ----------------------------------------------------------------
 
-def build_response(device, database, log, firmware_version=None, gate=None):
+def build_response(device, database, log, firmware_version=None, gate=None,
+                   install_checkin=False):
     """Build the reply the device reads after a successful send.
 
     Format: ``1,<interval>[,<movement_alarm>][,<commands>][,backup=<n>][,fota=<v>]``.
@@ -1910,6 +1838,12 @@ def build_response(device, database, log, firmware_version=None, gate=None):
     asked with the tail whether to send it; the answer no leaves the short
     reply, ``1,<interval>,<movement_alarm>[,<commands>]``, which the firmware
     takes as "nothing new" (reply_policy).  Without a gate every reply is whole.
+
+    While installation mode is on, ``im=<seq>:<board>`` follows the movement
+    alarm.  A unit that has said it is in the mode, and one sending a datagram
+    with an ``F,im`` line (``install_checkin``), gets only that, with the
+    version published for the board (``:<version>``) if there is one and
+    ``im=0`` when the mode is off; commands stay queued.
 
     The leading ``1`` is the ack the firmware checks before clearing its send
     buffer.  Commands are appended as a comma-separated list and deleted as
@@ -1924,6 +1858,16 @@ def build_response(device, database, log, firmware_version=None, gate=None):
     # interval_schedule.py).  It is what the unit is told and so what it runs.
     settings['int'] = interval_schedule.interval_now(device)
     response = '1,%s,%s' % (settings['int'], settings['ma'])
+
+    # Installation mode: straight after the head, where a long command list
+    # cannot push it out of the unit's buffer.
+    if install_checkin or install.holds_commands(device):
+        from .firmware import install_version
+        im = install.token(device, install_version(device))
+        return '%s,%s' % (response, im or 'im=0')
+    im = install.token(device)
+    if im:
+        response += ',' + im
 
     expired = _expiring_commands(database, device['id'])
     database.query(
@@ -1978,10 +1922,6 @@ def build_response(device, database, log, firmware_version=None, gate=None):
     # tu=<code>:<value>[;...], or tu=- when none is set.  The unit makes its
     # overrides exactly this set, so a column set back to NULL clears it.
     response += ',tu=%s' % tunables_token(device)
-
-    # Installation mode, last of all: a unit being fitted follows it, and one
-    # that does not know the token ignores it.
-    response += ',im=%d' % (1 if device.get('install_mode') else 0)
 
     # What the GNSS backup supply does on backup power (gx=), after the tokens
     # the older tests and units anchor on, so they keep their place.
@@ -2097,6 +2037,7 @@ def process_lines(device, lines, ip, database, log):
     lines = deltarec.expand_lines(lines)
 
     processed = 0
+    install_checkin = False
     booted = False        # a record said the unit has just started
     boot_wall = None      # worked out on the first L, line, if any
     for line in lines:
@@ -2120,6 +2061,13 @@ def process_lines(device, lines, ip, database, log):
                 else:
                     log.warning('unparsed fota line from %s: %r',
                                 device['imei'], line)
+            elif line.startswith('F,im,'):
+                # Installation mode:  F,im,<seq>,<status>[,<version>]
+                install_checkin = True
+                row = database.one('SELECT * FROM `device` WHERE `id` = %s',
+                                   (device['id'],))
+                install.note_line(database, row or device, line, log,
+                                  withheld=firmware.install_withheld)
             elif line.startswith('F,rep,'):
                 # Answer to a reporting command (selftest, status, gnssstat,
                 # backlog, logdump):  F,rep,<name>,<text>
@@ -2194,4 +2142,4 @@ def process_lines(device, lines, ip, database, log):
         return reply_policy.gate.full(device['id'], tail, boot=booted)
 
     return build_response(device, database, log, firmware_version=available,
-                          gate=gate)
+                          gate=gate, install_checkin=install_checkin)

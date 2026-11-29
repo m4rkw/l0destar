@@ -685,6 +685,17 @@ void hw_domain_release(enum hw_domain dom, uint8_t user)
 	LOG_INF("%s domain off (P0.%d)", dom_name(dom), d->enable_pin);
 }
 
+void hw_domain_all_off(void)
+{
+	/* From the last domain down: the others' level shifting may hang off
+	 * AUX, the first. */
+	for (int i = HW_DOMAIN_COUNT - 1; i >= 0; i--) {
+		for (unsigned int user = 1; user <= 0x80; user <<= 1) {
+			hw_domain_release((enum hw_domain)i, (uint8_t)user);
+		}
+	}
+}
+
 bool hw_domain_is_on(enum hw_domain dom)
 {
 	return s_dom[dom].enable_pin >= 0 && s_dom[dom].users != 0;

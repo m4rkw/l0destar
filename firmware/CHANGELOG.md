@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.143
+
+### Installation mode replaced: changing a unit's carrier board
+The old mode (`im=0|1`, `instreport`, `instenable`, `ir=`, `ie=`, `APP_INSTALL_MODE_DEFAULT`) is removed.
+- `CONFIG_APP_INSTALL_MODE` (default y; needs `APP_FOTA`, not Traccar). Reply `im=<seq>:<board>[:<version>]` / `im=0`; the unit reports `F,im,<seq>,<status>`.
+- On entry: all board hardware and the modem off, one hour's sleep with no wake source, then back to normal (`expired`). Other resets restart the hour.
+- A power-on reset in the mode is taken to be the swap: no board GPIO is touched, and the unit stays attached, looking every minute for the configured board's image. One alert if it cannot install.
+- Cancel: heard after the power cycle; the unit restarts on the image it has. Not heard during the hour.
+- Kept in TF-M internal trusted storage. A reverted image returns to the mode. No battery gate on this download.
+- A brown-out during the hour reads as the power cycle.
+- A failed image download is retried after 1, 2, 4, 8, 16, then every 30 min; another version or request starts afresh. The look stays every minute.
+- Server: `board_config`; a change turns the mode on unless `fi=1`; turning it on needs `board_config` in the same request; a board with nothing published gets a `warning`. `install_image` in the API. New record field `fi=`. Migration `2026-11-29_board_config_install.sql`.
+- Status: host tests and build only; not run on hardware.
+
 ## 0.4.142
 
 Intelligent power saving is now on by default.

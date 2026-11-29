@@ -113,6 +113,16 @@ A device refuses a manifest naming a board other than its own, and the board it 
 
 The unit installs that release like any other and is the new board id from then on, so publish its next release without the option. See [FOTA.md](../../firmware/FOTA.md#changing-a-units-board-id).
 
+### Changing a unit's carrier board
+
+Installation mode moves a unit to different hardware without a USB cable.
+
+1. Change the device's section in `remote.conf` to the new board and publish it as usual, without `--as-board`: `./push_fw.sh --device <imei>`. The unit refuses it while it is still on the old board's firmware.
+2. In the app or with `command.py <imei> board_config=<id>`, set the configured board to the id `push_fw.sh` printed, such as `v5.0p2+can+kline`. The unit switches everything off and sleeps for an hour.
+3. Within the hour, remove all power from the module, change the board and restore power. The unit downloads the image, restarts on it and reports the new board, which ends the mode.
+
+The battery is not checked before this download (the new board's monitor cannot be read by the old firmware). What can go wrong, and how to cancel, is in [Installation mode](../reference/device-settings.md#installation-mode).
+
 ### Version numbers
 
 `firmware/VERSION` holds only the major and minor version (`0.4`). The patch number is worked out from what your server has already published - it lists every version it holds at `/fw/published.txt` - plus one, so there is nothing to bump by hand, and machines publishing one after another never reuse a number (nothing stops two publishing at the same moment). The first release of a minor version is patch 1: patch 0 is what every bench build gets, and a device only installs a version newer than the one it runs. If that list cannot be fetched, the script stops rather than guess.
@@ -154,6 +164,8 @@ That clears the server's block and queues the `fota` command, which clears the d
 - Build bench units with `CONFIG_APP_FOTA_INHIBIT=y`, as in [minimal config and initial flashing](initial-flashing.md). The unit skips the check at boot, ignores update adverts, and answers the `fota` command with `fota: updates inhibited`.
 - Never use `CONFIG_APP_FOTA=n` instead. That also removes the call that confirms an image, so a build that did arrive over the air would be reverted on its next boot.
 - Keep bench units out of `remote.conf`. A device with no manifest on the server is never offered anything.
+
+An inhibited unit is also never put into [installation mode](#changing-a-units-carrier-board) by a change of its configured board.
 
 A unit running an inhibited bench build never fetches an update, so to move it into the fleet add its section to `remote.conf`, publish it, then flash that same image over USB once:
 

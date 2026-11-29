@@ -1,7 +1,8 @@
 /*
- * Installation mode (APP_INSTALL_MODE): a unit being fitted may have no 12 V
- * and no antenna yet, so it keeps a connection, polls the server every 10 s
- * for `instreport` / `instenable`, and raises no alerts.  See install.c.
+ * Installation mode (APP_INSTALL_MODE): for changing a unit's carrier board.
+ * The unit sleeps with everything off for an hour; a power cycle in that hour
+ * is taken to be the swap, and it then installs the firmware for the board
+ * configured on the server.  See install.c.
  */
 #ifndef INSTALL_H_
 #define INSTALL_H_
@@ -12,44 +13,46 @@
 
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
 
-/* Parts whose bring-up can fail without stopping the rest (noted, kept in RAM,
- * never alerted).  main.c reports them as it goes. */
-enum install_part { INSTALL_PART_MODEM, INSTALL_PART_TLS, INSTALL_PART_GNSS,
-                    INSTALL_PART_COUNT };
-
-void install_init(void);                    /* once, early in main() */
-bool install_active(void);
-void install_set(bool on, const char *why);
-void install_note(enum install_part p, bool ok);
-/* In cmd_run: takes any im=<0|1> out of the reply and follows it. */
+/* This boot is a unit in the mode.  Readable from SYS_INIT on (TF-M is up by
+ * then); the first call notes a power-on reset. */
+bool install_held_boot(void);
+/* In the mode, and there has been a power-on reset since entering it: the board
+ * under the module may be another one, and none of its GPIOs may be touched. */
+bool install_swapped(void);
+/* In cmd_run: takes any im= item out of the reply and notes a request. */
 void install_take_token(char *cmd);
-void install_request_report(void);          /* command instreport */
-void install_request_enable(void);          /* command instenable */
-/* Appended to every record's tail by data.c: im=1 while in the mode, ir= and
- * ie= once each.  Returns the bytes written; install_fields_taken() once the
- * text is in a record. */
-int  install_fields(char *buf, size_t size);
-void install_fields_taken(void);
-/* The mode's loop; returns when the mode is switched off.  `retry` (may be
- * NULL) redoes whatever bring-up step failed at boot. */
-void install_run(void (*retry)(void));
+/* A request to enter the mode is waiting to be acted on. */
+bool install_pending(void);
+/* The mode is running: replies are the install exchange's business only. */
+bool install_running(void);
+/* Takes up the waiting request and stores it.  False, having told the server
+ * why, if it cannot be. */
+bool install_accept(void);
+/* The mode itself; leaves only by restarting.  first: entered by this boot,
+ * from the running tracker.  Unless install_swapped(), the caller has parked
+ * the board hardware. */
+FUNC_NORETURN void install_run(bool first);
+/* Bring-up is complete and the image confirmed: an installation that brought
+ * this image here is over. */
+void install_boot_complete(void);
+/* Sends an expiry the server has not been sent, if there is one.  Call where
+ * there is a link. */
+void install_report_flush(void);
 
 #else
 
-enum install_part { INSTALL_PART_MODEM, INSTALL_PART_TLS, INSTALL_PART_GNSS,
-                    INSTALL_PART_COUNT };
-static inline void install_init(void) { }
-static inline bool install_active(void) { return false; }
-static inline void install_set(bool on, const char *why) { }
-static inline void install_note(enum install_part p, bool ok) { }
-/* The server still sends im= on every reply: take it out so the rest of the
- * reply is what cmd_run always saw. */
-static inline void install_take_token(char *cmd) { (void)install_take_im(cmd); }
-static inline void install_request_report(void) { }
-static inline void install_request_enable(void) { }
-static inline int  install_fields(char *buf, size_t size) { return 0; }
-static inline void install_fields_taken(void) { }
-static inline void install_run(void (*retry)(void)) { }
+static inline bool install_held_boot(void) { return false; }
+/* Taken out all the same, so the rest of the reply is as without it. */
+static inline void install_take_token(char *cmd)
+{
+	struct install_token t;
+
+	(void)install_take_im(cmd, &t);
+}
+static inline bool install_pending(void) { return false; }
+static inline bool install_running(void) { return false; }
+static inline void install_boot_complete(void) { }
+static inline void install_report_flush(void) { }
 
 #endif
 #endif

@@ -430,12 +430,37 @@ def setting_text(column, value):
         return 'GNSS backup supply set to ' + on
     if column == 'install_mode':
         return 'Installation mode ' + on
+    if column == 'board_config':
+        return ('Configured board set to %s' % value if value
+                else 'Configured board cleared')
     if column == 'obd_scan':
         return ('OBD supported-PID rescan requested' if value
                 else 'OBD supported-PID rescan cancelled')
     if column in TUNABLE_TEXT:
         return tunable_text(column, value)
     return 'Setting changed: %s=%s' % (column, value)
+
+
+_INSTALL_TEXT = {
+    'wait': 'Installation: unit asleep for up to an hour ({board})',
+    'update': 'Installation: updating to {version} for {board}',
+    'done': 'Installation: firmware for {board} already running',
+    'noimage': 'Installation: no firmware for {board}',
+    'blocked': 'Installation: firmware for {board} withheld or failed',
+    'failed': 'Installation: update for {board} failed',
+    'inhibit': 'Installation: updates are inhibited on the unit',
+    'error': 'Installation: the unit could not enter the mode',
+    'expired': 'Installation: no power cycle within the hour, mode ended',
+    'cancelling': 'Installation: cancelled, the unit has not heard yet',
+    'cancelled': 'Installation: the unit has left the mode (cancelled)',
+    'complete': 'Installation complete: {board}',
+}
+
+
+def install_text(status, board, version=None):
+    """The line for a step of an installation (install.py)."""
+    text = _INSTALL_TEXT.get(status, 'Installation: ' + status)
+    return text.format(board=board or '?', version=version or '?')
 
 
 def backup_supply_text(on):

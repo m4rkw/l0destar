@@ -46,6 +46,7 @@ Anything after the twelve fixed fields is a comma-separated group of
 | `int`, `ma` | settings the device believes it has | per-packet |
 | `fw` | running firmware version; also kept on the device row (`device.fw`), written when it changes | **carried forward** |
 | `bd` | board the running build is for, for example `v4.0p1+kline`; stored as `board` | **carried forward** while `fw` is the same; from firmware without it, read from the image published at that version; also kept on the device row (`device.board`), which a build that names none leaves as it was |
+| `fi` | sent beside `bd` (live records): `1` = the build takes no updates (`APP_FOTA_INHIBIT`, or built without FOTA), `0` = it does. Kept on `device.fota_inhibit`; a record with `bd` and no `fi` sets it back to NULL (firmware that does not say) | device row |
 | `mcc`, `mnc`, `lac`, `cid` | serving cell | **carried forward** |
 | `rat` | `CATM1` or `NBIOT` | **carried forward** |
 | `cl` | position is cell-derived, not GNSS | per-packet |
@@ -73,8 +74,6 @@ Anything after the twelve fixed fields is a comma-separated group of
 | `fc` | erase cycles of the flash log's most used sector (rated 100,000), sent when the value changes and only once the log has been opened this boot; kept on the device row (`device.flash_cycles`, `flash_cycles_at`) | device row |
 | `osp` | the car's supported-PID bitmaps from a scan, 8 uppercase hex digits per 32-PID word from PID `00` (`BE1FA813`), whole words only, at most 56 characters; stored on `device.obd_supported` / `obd_supported_at`, clears `device.obd_scan`, logs a device event; a late copy from the backlog is kept too | device row |
 | `fe` | sectors of the flash log erased since the chip was new (2016 per lap, so `fc` = `fe` / 2016); moves on the first write, sent when it changes; kept on `device.flash_erases` | device row |
-| `ir` | installation check, `<name>:<1\|0\|->` pairs joined by `;` (`-` = not fitted/testable), sent in answer to `instreport`; stored as JSON on `device.install_report` | device row |
-| `ie` | installation enable outcome, `1` (fix obtained, mode ended) or `0[:<reason>]`, sent in answer to `instenable`; stored on `device.install_enable`, `1` clears `device.install_mode` | device row |
 | `rsrp` | serving cell RSRP, dBm (−140…−44) | per-packet |
 | `snr` | serving cell SNR, dB (−24…+24) | per-packet |
 | `band` | LTE band in use | per-packet |
@@ -352,11 +351,150 @@ engine gate, and smart or regenerative charging swings the bus from roughly
 11.8 V to 14.9 V by design, so a low reading mid-drive is a false alarm. A
 genuine resting low reading still relays.
 
+## Installation mode
+
+For changing a unit's carrier board. Two board ids are kept for a device:
+`device.board`, what the unit reports (`bd=`), and `device.board_config`, the
+board configured for it. Ids are `<board>[+can][+kline][+aio]`, such as
+`v5.0p2+can+kline`.
+
+While `device.install_mode` is set, replies carry `im=<seq>:<board_config>`.
+`seq` (`device.install_seq`) numbers the request: a new one each time the mode
+is turned on or the configured board changes while it is on. The unit takes a
+number up once. A unit in the mode acts on nothing in a reply but `im=`.
+
+**On the unit.** Taking a request up, it stores it, switches off everything on
+the board and the modem, says `wait` and sleeps for one hour with no wake
+source: no ignition, no accelerometer, no timed report.
+
+- If the hour runs out, it leaves the mode, restarts into normal operation and
+  says `expired`. A watchdog, software, pin or debugger reset during the hour
+  starts the hour again.
+- A power-on reset while the mode is set is taken to be the carrier swap (a
+  brown-out reads the same). From then on, across any reset, it touches no board
+  GPIO, brings up only the modem and stays attached. Every minute it sends
+  `check`; when the answer names a version it can install, it fetches the
+  manifest with `&board=` (see Firmware updates), downloads, and restarts into
+  the new image. After a failed download it fetches neither the manifest nor
+  the image for that version again for 1, 2, 4, 8, 16, then every 30 minutes
+  (the SIM's data allowance), while `check` stays every minute; another version
+  in the answer, or another request, ends the backoff, and so does a reset. It
+  does not expire. The first `check` that cannot install
+  raises one alert (an `A,` line) for that request; later ones only repeat the
+  status when it changes.
+- An answer of `im=0` to any of its lines cancels: it says `cancelled` and
+  restarts into normal operation on the image it has.
+
+A unit asleep for the hour hears nothing: a cancellation or another board
+reaches it only at a `check`. A new board is therefore picked up by the first
+`check` after the power cycle.
+
+The unit reports, each line a datagram of its own:
+
+```
+F,im,<seq>,<status>[,<version>]
+```
+
+| `status` | Meaning | Unit then |
+|---|---|---|
+| `wait` | entered the mode | sleeps for the hour |
+| `check` | after the power cycle, once a minute: does the mode stand, and is there an image (not stored as a status) | looks |
+| `update` | downloading `<version>` | downloads, sends `F,fota,staged,...`, restarts |
+| `done` | already runs the configured board and nothing newer is published | restarts into normal operation |
+| `noimage` | nothing published for the configured board | looks again in a minute |
+| `blocked` | the published version failed to boot here, or is withheld | looks again in a minute |
+| `failed` | the manifest or the download failed (a reverted image is `F,fota,failed`) | looks again in a minute; backs off a failed download (above) |
+| `inhibit` | the build takes no updates | looks again in a minute |
+| `error` | the unit could not store the mode; not entered | carries on as before |
+| `expired` | the hour ran out; sent from normal operation | tracker |
+| `cancelled` | heard `im=0` | restarts into normal operation |
+
+`expired` is repeated, at most once a minute, whenever a reply still carries
+that `seq`.
+
+A line with another `seq` than the current one changes nothing. With the current
+one:
+
+- `expired` while the mode is on turns it off (`install_status` `expired`).
+- `expired` or `cancelled` ends `cancelling` (`install_status` `cancelled`).
+- `error` sets the status; the mode stays on and the unit stays a tracker.
+- Any other, while the mode is on, sets `device.install_ack_at` and, other than
+  `check`, `install_status` and `install_status_at`. A `noimage` for a board
+  whose published version is withheld from the device is stored as `blocked`.
+- Any other, arriving after a cancellation, sets `install_ack_at` and
+  `cancelling`.
+
+A device event is recorded when the status changes, so repeated looks that find
+the same add nothing.
+
+`install_ack_at` set means the unit is **in** the mode. The reply to a datagram
+with an `F,im` line, and to any datagram from a unit in the mode, is only
+`1,<interval>,<movement_alarm>,im=<seq>:<board>[:<version>]` or `...,im=0`.
+`<version>` is the one published for the configured board, present only when it
+can be installed (manifest `board=` equal to it, a `version=`, a `file=` that is
+there, not withheld from the device). Queued commands are kept (they still
+expire).
+
+The mode ends on the server when a live record carries `bd=` equal to
+`board_config`, and the unit either reported another board until then or had
+said `update` or `done`: `install_mode` 0, `install_status` `done`, a device
+event. Any other live record with `bd=` from a unit that was in the mode clears
+`install_ack_at` (`cancelling` becomes `cancelled`): it is running as a tracker,
+so it gets commands and settings again. If the mode is still on, it stays on
+until `expired` arrives.
+
+### API
+
+`GET /api/1.0/config` and each device in `/api/1.0/devices`:
+
+| Field | |
+|---|---|
+| `board` | the board the unit last reported, read only (null if never) |
+| `board_config` | the configured board (null if never set) |
+| `install_mode` | boolean |
+| `install_status` | null (never used), `pending` (on, nothing heard for this request), `wait`, `update`, `noimage`, `blocked`, `failed`, `inhibit`, `error`, `done`, `expired`, `cancelling` (cancelled, the unit has not heard), `cancelled` |
+| `install_status_at` | `YYYY-MM-DD HH:MM:SS`, server local, or null |
+| `fota_inhibit` | true, false, or null (the unit has not said: old firmware) |
+| `install_image` | read only: the version published to this device for `board_config`, as its manifest would serve it, whether or not the mode is on; null with no `board_config`, nothing usable published for that board, or that version withheld from the device |
+
+`POST /api/1.0/config` accepts `board_config` (string, or null to clear) and
+`install_mode` (boolean); the same as the commands `board_config=<id>|default`
+and `install_mode=0|1` in `POST /api/1.0/command`, applied at once.
+
+- A `board_config` that differs from the one in force (`board_config`, else
+  `board`) turns installation mode on, unless it is the reported `board` or
+  `fota_inhibit` is true. Sending `install_mode: false` in the same request is
+  then refused; cancel separately.
+- `install_mode: true` while the mode is off needs `board_config` (not null) in
+  the same request, whatever is stored: it names the board the unit will be on
+  after the power cycle, and any valid id will do, the reported one included
+  (power cycled, same board). Without it the request is refused and nothing in
+  it is saved. The reported board is never assumed. It is accepted for an
+  inhibited unit.
+- `install_mode: false` cancels: `install_status` `cancelled`, or `cancelling`
+  if the unit is in the mode.
+- Clearing `board_config` while the mode stays on is refused; send
+  `install_mode: false` with it to cancel and clear.
+- `board_config` can be changed to another board at any time.
+
+A request that turns the mode on, or changes its board, for a board other than
+`board` with nothing installable published is accepted, and the answer carries
+`warning`: `nothing to install for <board> yet: <why>`.
+
+For an app: show `warning`; `wait` means the carrier can be changed now (remove
+all power within the hour); `cancelling` waits up to the rest of the hour.
+
+Firmware that predates the mode ignores `im=` and stays `pending`.
+
 ## Response
 
 ```
-1,<interval>,<movement_alarm>[,<commands>][,backup=<seconds>][,fota=<version>][,gb=<0|1>][,gw=<from>-<to>|off][,le=<0|1>][,tu=<code>:<value>[;<code>:<value>...]|-][,im=<0|1>][,gx=<from>-<to>|off|def][,os=<0|1>]
+1,<interval>,<movement_alarm>[,im=<seq>:<board>[:<version>]|0][,<commands>][,backup=<seconds>][,fota=<version>][,gb=<0|1>][,gw=<from>-<to>|off][,le=<0|1>][,tu=<code>:<value>[;<code>:<value>...]|-][,gx=<from>-<to>|off|def][,os=<0|1>]
 ```
+
+`im=` (installation mode, above) comes straight after the movement alarm and is
+sent only while the mode is on, and as `im=0` in the reply to an `F,im` line.
+It is not one of the settings tokens, so it is in short replies too.
 
 A reply is whole or short. The short one is the first three fields and any
 commands queued for the unit, `1,<interval>,<movement_alarm>[,<commands>]`; the
@@ -407,7 +545,7 @@ disabled (switch off, or both hours equal).
 
 `gx=` is what the GNSS backup supply does while the unit runs on the backup
 module (`device`.`gnss_bk_window`, `gnss_bk_hour_from`, `gnss_bk_hour_to`), the
-token of every reply after `im=`: `gx=off` (the default) keeps the supply on, `gx=<from>-<to>`
+token of every reply after `tu=`: `gx=off` (the default) keeps the supply on, `gx=<from>-<to>`
 drops it in its own window (whole UTC hours, converted like `gw=`, possibly
 wrapping midnight) and ignores the regular window and the fixed daily cut-off,
 `gx=def` follows the regular `gw=` window and cut-off exactly as on normal power.
@@ -430,8 +568,6 @@ record raises no dropout alert. `device.alert_reset` (default 1) switches it;
 Pushover priorities. API names are the column names: `alert_dropout_s`,
 `alert_dropout_priority`, `alert_reset`, `alert_reset_priority` in /api/1.0/config
 and /api/1.0/devices, and as commands (not queued; `default` restores).
-
-`im=` is installation mode: 1 while `device.install_mode` is set. A unit in that mode polls every 10 s and acts on the `instreport` / `instenable` commands, which the API accepts only while the mode is on.
 
 `os=` (always last) says whether a supported-PID scan is wanted: 1 while `device.obd_scan` is set. It is set by the app (`obd_scan`) and by the server on the first record with OBD values from a device with no scan on file, and cleared by the scan's `osp=`. The unit scans once per request, with the engine running (RPM > 0), and holds it only in RAM.
 
@@ -547,6 +683,14 @@ The server implements only what the nRF91 FOTA stack issues: `GET` and `HEAD`
 under `/fw/`, HTTP/1.1 keep-alive, and `Range`. The modem decodes about 2 KB
 per TLS record, so an image arrives as a long run of sequential 2048-byte
 ranged GETs on one connection, each expecting `206` with `Content-Range`.
+
+A unit in installation mode adds `&board=<id>` (with `+` as `%2B`) to the
+manifest request: the image for the board configured for it. It is given the
+manifest only while `install_mode` is set, `<id>` is `board_config` and the
+manifest's `board=` is the same; otherwise 404 (a version withheld from the
+unit is still answered `status=blocked`). The unit checks `board=` itself too: a
+manifest that names no board, or another, is no image. For another board than
+the one running any version is installed; for the same board only a newer one.
 
 Three endpoints:
 

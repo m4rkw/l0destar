@@ -127,7 +127,7 @@ static inline bool rd_sticky(const char *k, size_t n)
 static inline bool rd_opaque(const char *g, size_t n)
 {
 	static const char *const heads[] = {
-		"dbg=", "rst=", "ir=", "ie=", "fc=", "fe=", "osp=", "tb=", "wt=",
+		"dbg=", "rst=", "fc=", "fe=", "osp=", "tb=", "wt=",
 		"bk=", "ap=", "ak=", "ws=", "mv=", "acc=",
 	};
 
