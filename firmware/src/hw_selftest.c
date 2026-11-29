@@ -25,6 +25,7 @@
 #include "app.h"
 #include "hw_common.h"
 #include "hw_domain.h"
+#include "io_exp.h"
 #include "pins.h"
 
 LOG_MODULE_REGISTER(hw_selftest, CONFIG_APP_LOG_LEVEL);
@@ -46,11 +47,14 @@ static int rail_level(int up)
 /* Poll one sense line until it reads `expect`.  Returns 0 on success. */
 static int wait_rail(int pin, int expect, const char *label)
 {
-	if (pin < 0) {
+	if (!hw_rail_sense_present(pin)) {
 		return 0;
 	}
 	for (int waited = 0;; waited += RAIL_POLL_MS) {
-		int val = gpio_pin_get(hw_gpio0, pin);
+		int val = hw_rail_sense_get(pin);
+		if (val < 0 && io_exp_sense_is(pin)) {
+			return 0;	/* not a stuck rail: io_exp has said */
+		}
 		if (val < 0) {
 			LOG_ERR("%s: gpio read error %d", label, val);
 			return -EIO;
@@ -73,7 +77,7 @@ static int wait_rail(int pin, int expect, const char *label)
 static bool rail_reads(int pin, int expect, int timeout_ms)
 {
 	for (int waited = 0;; waited += RAIL_POLL_MS) {
-		if (gpio_pin_get(hw_gpio0, pin) == expect) {
+		if (hw_rail_sense_get(pin) == expect) {
 			return true;
 		}
 		if (waited >= timeout_ms) {
@@ -118,17 +122,19 @@ void hw_rail_check_all(signed char out[HW_RAIL_COUNT])
 	for (int i = 0; i < HW_RAIL_COUNT; i++) {
 		out[i] = -1;
 	}
-	if (PIN_GPS_RAIL_ST >= 0) {
+	if (hw_rail_sense_present(PIN_GPS_RAIL_ST)) {
 		out[HW_RAIL_GPS3V3] = hw_domain_is_on(HW_DOMAIN_AUX) &&
 				      !hw_domain_faulted(HW_DOMAIN_AUX) &&
 				      rail_reads(PIN_GPS_RAIL_ST, 1, 50);
 	}
-	if (IS_ENABLED(CONFIG_APP_BOARD_HAS_CAN) && PIN_CAN_RAIL_ST >= 0) {
+	if (IS_ENABLED(CONFIG_APP_BOARD_HAS_CAN) &&
+	    hw_rail_sense_present(PIN_CAN_RAIL_ST)) {
 		out[HW_RAIL_CAN3V3] = domain_cycle(hw_can_domain(), PIN_CAN_RAIL_ST, 1,
 						   -1, 0);
 	}
 	if (IS_ENABLED(CONFIG_APP_BOARD_HAS_KLINE) &&
-	    (PIN_K3V3_RAIL_ST >= 0 || PIN_K12V_RAIL_ST >= 0)) {
+	    (hw_rail_sense_present(PIN_K3V3_RAIL_ST) ||
+	     hw_rail_sense_present(PIN_K12V_RAIL_ST))) {
 		bool ok = domain_cycle(HW_DOMAIN_K, PIN_K3V3_RAIL_ST, 1,
 				       PIN_K12V_RAIL_ST, rail_level(1));
 
@@ -199,8 +205,18 @@ int hw_selftest(void)
 		}
 	}
 
+	/* v5.0p2: the receiver's backup supply, checked as it was switched on.
+	 * Not cycled here: the receiver would lose what it keeps. */
+	if (IS_ENABLED(CONFIG_APP_BOARD_HAS_IO_EXPANDER) &&
+	    hw_gnss_backup_faulted()) {
+		LOG_ERR("PP3V3_GNSS_BCKP: did not come up");
+		fails++;
+	}
+
 	if (fails) {
 		LOG_ERR("self-test: %d rail failure(s)", fails);
+	} else if (IS_ENABLED(CONFIG_APP_BOARD_HAS_IO_EXPANDER) && !io_exp_ok()) {
+		LOG_WRN("self-test: rails not checked (no GPIO expander)");
 	} else {
 		LOG_INF("self-test: all rails OK");
 	}

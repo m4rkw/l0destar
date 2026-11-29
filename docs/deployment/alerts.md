@@ -100,6 +100,7 @@ The movement alarm setting (`ma`, `movealarm=`) does not affect any of these in 
 | `SELFTEST:GPS rail fail` | 1 | At boot, the GPS rail did not report that it is up. |
 | `SELFTEST:CAN 3V3 stuck`, `SELFTEST:K 3V3 stuck`, `SELFTEST:K 12V stuck` | 1 | At boot, a rail the self-test switched on and off again did not switch off. |
 | `RAIL:<rail> fail` | 1 | A switched rail did not come up when the firmware turned it on. |
+| `GPIO expander not responding (I2C): rail state not checked` | 1 | v5.0p2: the expander that reads the rails did not answer (`CONFIG_APP_HW_FAULT_PRIORITY`). Once per boot. |
 | `fota: <old> -> <new> available, downloading` | 0 | An update download is starting. Once per version. |
 | `fota: <old> -> <new>, rebooting` | 0 | The image has downloaded and the tracker is restarting into it. |
 | `fota: <old> -> <new> failed after <n> attempts (err <e>, cause <c>)` | 0 | Every download attempt in one check failed. Once per version. |

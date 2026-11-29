@@ -6,7 +6,8 @@
 # a Kconfig overlay (board_test.conf, gitignored), builds the firmware with
 # CONFIG_APP_BOARD_TEST=y, flashes it, and drops into a screen session on the
 # serial console where src/board_test.c walks the operator through every
-# fitted subsystem (rails, ignition, voltage, IMU, GPS, modem, OBD loopbacks).
+# fitted subsystem (rails, ignition, voltage, IMU, GPS, modem, OBD loopbacks,
+# and on v5.0p2 the backup switchover and the two outputs).
 #
 # Environment overrides, all optional:
 #   SERIAL=/dev/cu.usbmodemXXX   serial console port (default: the first
@@ -46,6 +47,7 @@ BAUD=115200
 BOARDS=(
     "v4.0|l0destar v4.0  (v3.4 + external MAX-M10S GNSS)|CONFIG_APP_BOARD_L0DESTAR_V4_0=y|obd,both"
     "v4.0p1|l0destar v4.0p1 (first v4.0 prototype)|CONFIG_APP_BOARD_L0DESTAR_V4_0P1=y|obd,both"
+    "v5.0p2|l0destar v5.0p2 (on-board battery backup, GPIO expander)|CONFIG_APP_BOARD_L0DESTAR_V5_0P2=y|obd,both"
     "v3.4|l0destar v3.4  (v3.3 map, IMU NC pads fixed)|CONFIG_APP_BOARD_L0DESTAR_V3_4=y|obd"
     "v3.3|l0destar v3.3  (v3.1 map, fixed L-line + L sense)|CONFIG_APP_BOARD_L0DESTAR_V3_3=y|obd"
     "v3.2|l0destar v3.2  (v3.1 map + MCU OVP)|CONFIG_APP_BOARD_L0DESTAR_V3_2=y|obd"

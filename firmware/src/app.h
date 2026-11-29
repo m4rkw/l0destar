@@ -840,6 +840,9 @@ extern int64_t g_debug_key_on_ms;
 int64_t ignition_last_on_ms(void);      /* uptime of the last read that found it on, -1 if none */
 float battery_read_voltage(void);
 float battery_poll_voltage(void);       /* one conversion from a shut-down INA, left shut down */
+/* v5.0p2's BACKUP_PWR signal: 1 high (the backup boost is enabled), 0 low, -1
+ * on a board that does not have it or with the pin not read. */
+int   backup_pwr_read(void);
 bool  battery_on_backup(float v);       /* supply is the inline backup module, not the car */
 extern bool backup_woke;                /* this wake found the module taking over: alert without the settle wait */
 

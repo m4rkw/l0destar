@@ -193,6 +193,10 @@ CREATE TABLE `device` (
   -- xlh: APP_LOG_HOLD_RSRP_DBM, dBm, -140..-90, or 0 for off: hold captured
   -- warnings while the RSRP is at or below this
   `log_hold_rsrp_dbm`     SMALLINT DEFAULT NULL,
+  -- xe1, xe2: the low-side outputs EXTIO1 and EXTIO2 of a v5.0p2 board, 0 or
+  -- 1 (on).  NULL = off
+  `extio1`                TINYINT DEFAULT NULL,
+  `extio2`                TINYINT DEFAULT NULL,
   -- The values the unit says it is built with (tb=), raw: <code>:<value>[;...]
   -- in the tu= grammar, xoa's commas as '|'.  NULL until it has reported.
   -- GET /config and /devices show them as tunables_built, and the value in

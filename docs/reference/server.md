@@ -303,6 +303,7 @@ Deleting a `device` row deletes its `log`, `journey`, `dtc`, `command` and `devi
 | `2026-11-18_drive_stream_accel.sql` | the three drive-stream accelerometer tunables (`drive_stream_accel_ms`, `drive_stream_accel`, `drive_stream_impact`); nothing about the removed track mode is dropped |
 | `2026-11-21_weak_signal_hold.sql` | the three weak-signal send hold tunables (`weak_hold_rsrp_dbm`, `weak_hold_snr_db`, `weak_hold_max_s`) |
 | `2026-11-28_smart_power.sql` | the intelligent power saving and log hold tunables (`smart_power`, `smart_power_rsrp_dbm`, `smart_power_battery_mv`, `smart_power_battery_drop_mv`, `smart_power_max_defer_s`, `log_hold_rsrp_dbm`) |
+| `2026-11-28_extio.sql` | the two output tunables of the v5.0p2 board (`extio1`, `extio2`) |
 | `2026-11-28_log_deferred_wakes.sql` | `log.deferred_wakes`, for `pd=` (not written by the server yet) |
 
 ## HTTP endpoints

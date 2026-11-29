@@ -15,15 +15,15 @@ import pytest
 
 SRC = os.environ.get("GNSS_SRC", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-KEYS = ["xtt", "xpi", "xii", "xap", "xab", "xis", "xbw", "xbp", "xds", "xdi", "xim", "xia", "xic", "xdd", "xns", "xrp", "xlw", "xwr", "xws", "xwm", "xsp", "xsr", "xsb", "xsd", "xsm", "xlh"]
+KEYS = ["xtt", "xpi", "xii", "xap", "xab", "xis", "xbw", "xbp", "xds", "xdi", "xim", "xia", "xic", "xdd", "xns", "xrp", "xlw", "xwr", "xws", "xwm", "xsp", "xsr", "xsb", "xsd", "xsm", "xlh", "xe1", "xe2"]
 BUILT = dict(xtt=6, xpi=800, xii=700, xap=2, xab=300, xis=30, xbw=11900, xbp=11800, xds=0, xdi=0,
              xim=0, xia=1, xic=1, xdd=60, xns=300, xrp=30, xlw=0, xwr=0, xws=-6, xwm=60,
-             xsp=0, xsr=-116, xsb=12400, xsd=40, xsm=86400, xlh=-116)
+             xsp=0, xsr=-116, xsb=12400, xsd=40, xsm=86400, xlh=-116, xe1=0, xe2=0)
 LIMITS = dict(xtt=(0, 30), xpi=(300, 2500), xii=(0, 1200), xap=(-2, 2), xab=(0, 86400), xis=(10, 600),
               xbw=(11000, 12500), xbp=(10500, 12200), xds=(0, 1), xdi=(0, 900), xim=(0, 5000), xia=(0, 1), xic=(0, 1),
               xdd=(1, 600), xns=(60, 86400), xrp=(5, 600), xlw=(0, 1), xwr=(-140, 0), xws=(-20, 5), xwm=(5, 600),
               xsp=(0, 1), xsr=(-140, -90), xsb=(11000, 13000), xsd=(0, 1000), xsm=(0, 86400),
-              xlh=(-140, 0))
+              xlh=(-140, 0), xe1=(0, 1), xe2=(0, 1))
 
 WRAPPER = r"""
 #include <stdlib.h>
@@ -233,7 +233,7 @@ def test_long_garbage_is_safe(lib):
 
 # -- tb=: the built values as a record field ---------------------------------
 
-TB_ORDER = ["xtt", "xpi", "xii", "xap", "xab", "xoa", "xop", "xis", "xbw", "xbp", "xds", "xdi", "xim", "xia", "xic", "xdd", "xns", "xrp", "xlw", "xwr", "xws", "xwm", "xsp", "xsr", "xsb", "xsd", "xsm", "xlh"]
+TB_ORDER = ["xtt", "xpi", "xii", "xap", "xab", "xoa", "xop", "xis", "xbw", "xbp", "xds", "xdi", "xim", "xia", "xic", "xdd", "xns", "xrp", "xlw", "xwr", "xws", "xwm", "xsp", "xsr", "xsb", "xsd", "xsm", "xlh", "xe1", "xe2"]
 
 
 def fmt(lib, oa, cap=400, op="0C05"):
@@ -276,7 +276,7 @@ def test_tb_worst_case_fits(lib):
     buf = C.create_string_buffer(400)
     lib.fmt_built.argtypes = [C.c_char_p, C.c_size_t, C.c_char_p, C.c_char_p]
     n = lib.fmt_built(buf, 400, oa.encode(), b"0C" * 12)
-    assert 0 < n <= 368 and n == len(buf.value)
+    assert 0 < n <= 380 and n == len(buf.value)
     assert buf.value.decode().count("|") == oa.count(",")
 
 
@@ -289,7 +289,37 @@ def test_tb_worst_case_with_negative_weak_hold_values(lib):
     buf = C.create_string_buffer(400)
     lib.fmt_built.argtypes = [C.c_char_p, C.c_size_t, C.c_char_p, C.c_char_p]
     n = lib.fmt_built(buf, 400, oa.encode(), b"0C" * 12)
-    assert 0 < n <= 368 and b"xwr:-140;xws:-20;xwm:600" in buf.value
+    assert 0 < n <= 380 and b"xwr:-140;xws:-20;xwm:600" in buf.value
+
+
+NOT_FITTED = -(2 ** 31)          # TUN_NOT_FITTED: a key this board has no hardware for
+
+
+def test_tb_leaves_out_what_the_board_does_not_have(lib):
+    lib.fmt_built.argtypes = [C.c_char_p, C.c_size_t, C.c_char_p, C.c_char_p]
+    for i, k in enumerate(KEYS):
+        lib.set_built(i, NOT_FITTED if k in ("xe1", "xe2") else BUILT[k])
+    buf = C.create_string_buffer(400)
+    n = lib.fmt_built(buf, 400, b"", b"0C05")
+    s = buf.value.decode()
+    assert n == len(s) and s.endswith(";xlh:-116") and "xe" not in s
+    assert [p.split(":")[0] for p in s.split(";")] == TB_ORDER[:-2]
+    # In the middle, the neighbours stay joined by one ';'.
+    lib.set_built(KEYS.index("xpi"), NOT_FITTED)
+    lib.fmt_built(buf, 400, b"", b"0C05")
+    assert b"xtt:6;xii:700;" in buf.value
+    # And one left out costs no room.
+    lib.set_built(KEYS.index("xpi"), BUILT["xpi"])
+    assert lib.fmt_built(buf, n + 1, b"", b"0C05") == n
+
+
+def test_outputs_are_set_and_released(t):
+    t.apply("xe1:1")
+    assert t.get("xe1") == 1 and t.get("xe2") == 0
+    t.apply("xe2:1")
+    assert t.get("xe1") == 0 and t.get("xe2") == 1
+    t.apply("")
+    assert t.get("xe1") == 0 and t.get("xe2") == 0
 
 
 def test_tb_too_small_or_long(lib):

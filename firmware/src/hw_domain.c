@@ -34,6 +34,12 @@
  * TJA1027T through their clamp diodes — exactly what the parking rules above
  * exist to prevent.
  *
+ * v5.0p2 reads the senses through its I2C expander (io_exp.c), with the same
+ * rules.  A reading the expander does not give is not a rail failure: the rail
+ * goes unchecked, as on a board with no senses, and io_exp raises its own
+ * alert.  It also senses the receiver's backup supply, which is checked each
+ * time it is switched on.
+ *
  * A domain with no signal pins (v3.x AUX: GPS_ENABLE gates only the antenna
  * bias tee) has nothing to protect, so a rail that fails to report up is
  * treated differently: the fault is logged and alerted, but the enable is
@@ -62,6 +68,7 @@
 #include "backup_log.h"
 #include "hw_common.h"
 #include "hw_domain.h"
+#include "io_exp.h"
 #include "pins.h"
 
 LOG_MODULE_REGISTER(hw_domain, CONFIG_APP_LOG_LEVEL);
@@ -231,6 +238,65 @@ bool hw_gnss_backup_is_on(void)
 	return s_bckp_on;
 }
 
+/* True for a rail sense that is on the expander; constant false, and its
+ * branches gone, on every other board. */
+static inline bool sense_on_exp(int sense)
+{
+	return IS_ENABLED(CONFIG_APP_BOARD_HAS_IO_EXPANDER) &&
+	       io_exp_sense_is(sense);
+}
+
+int hw_rail_sense_get(int sense)
+{
+	if (sense < 0) {
+		return -EINVAL;
+	}
+	if (sense_on_exp(sense)) {
+		return io_exp_get(sense);
+	}
+	return gpio_pin_get(hw_gpio0, sense);
+}
+
+bool hw_rail_sense_present(int sense)
+{
+	return sense >= 0 && (!sense_on_exp(sense) || io_exp_ok());
+}
+
+/* The backup supply has no signal pins and no domain, so a sense that says it
+ * did not come up is reported and the enable left as it is. */
+static bool s_bckp_faulted;
+
+static void bckp_verify(void)
+{
+	if (PIN_BCKP_RAIL_ST < 0 || !hw_rail_sense_present(PIN_BCKP_RAIL_ST)) {
+		return;
+	}
+	for (int waited = 0;; waited += RAIL_POLL_MS) {
+		int v = hw_rail_sense_get(PIN_BCKP_RAIL_ST);
+
+		if (v != 0) {
+			if (v > 0) {
+				s_bckp_faulted = false;
+			}
+			return;		/* up, or no reading to judge by */
+		}
+		if (waited >= RAIL_UP_TIMEOUT_MS) {
+			break;
+		}
+		k_msleep(RAIL_POLL_MS);
+	}
+	LOG_ERR("PP3V3_GNSS_BCKP did not come up (EN P0.%d)", PIN_GNSS_BCKP_EN);
+	if (!s_bckp_faulted) {
+		alert_enqueue("RAIL:PP3V3_GNSS_BCKP fail", 1);
+		s_bckp_faulted = true;
+	}
+}
+
+bool hw_gnss_backup_faulted(void)
+{
+	return s_bckp_faulted;
+}
+
 static void bckp_set(bool on)
 {
 	if (!IS_ENABLED(CONFIG_APP_GNSS_BACKUP_SUPPLY) || PIN_GNSS_BCKP_EN < 0 ||
@@ -241,6 +307,9 @@ static void bckp_set(bool on)
 			   on ? GPIO_OUTPUT_HIGH : GPIO_OUTPUT_LOW);
 	s_bckp_on = on;
 	bklog_note(on);
+	if (on) {
+		bckp_verify();
+	}
 }
 
 static hw_domain_notify_t s_notify[HW_DOMAIN_COUNT];
@@ -308,6 +377,14 @@ static void dom_rail_sense(struct domain *d, int pin, bool active_low,
 	if (pin < 0) {
 		return;
 	}
+	if (sense_on_exp(pin)) {
+		/* The expander's ports were set up as a whole, an unfitted
+		 * interface's among them (io_exp_setup_for()). */
+		if (fitted) {
+			dom_add_sense(d, pin, active_low, name);
+		}
+		return;
+	}
 	if (!fitted) {
 		nrf_gpio_cfg_default(NRF_GPIO_PIN_MAP(0, pin));
 		return;
@@ -322,7 +399,12 @@ static bool dom_rail_at(const struct domain *d, bool up)
 {
 	for (int i = 0; i < d->nsense; i++) {
 		int want = up ? d->sense[i].up_level : !d->sense[i].up_level;
-		if (gpio_pin_get(hw_gpio0, d->sense[i].pin) != want) {
+		int got = hw_rail_sense_get(d->sense[i].pin);
+
+		if (got < 0 && sense_on_exp(d->sense[i].pin)) {
+			continue;	/* nothing to check against */
+		}
+		if (got != want) {
 			return false;
 		}
 	}
@@ -341,7 +423,9 @@ static void dom_fault_names(const struct domain *d, enum hw_domain dom, bool up,
 	for (int i = 0; i < d->nsense; i++) {
 		int want = up ? d->sense[i].up_level : !d->sense[i].up_level;
 
-		if (gpio_pin_get(hw_gpio0, d->sense[i].pin) == want) {
+		int got = hw_rail_sense_get(d->sense[i].pin);
+
+		if (got == want || (got < 0 && sense_on_exp(d->sense[i].pin))) {
 			continue;
 		}
 		used += snprintf(buf + used, (used < len) ? len - used : 0,
@@ -444,6 +528,12 @@ int hw_domain_init(void)
 		}
 	}
 
+#ifdef CONFIG_APP_BOARD_HAS_IO_EXPANDER
+	/* Before anything reads a sense, the backup supply's among them. */
+	(void)io_exp_init(io_exp_setup_for(IS_ENABLED(CONFIG_APP_BOARD_HAS_CAN),
+					   IS_ENABLED(CONFIG_APP_BOARD_HAS_KLINE)));
+#endif
+
 	/* v4.0: the backup supply is up from boot, through sleep, until
 	 * APP_GNSS_BACKUP_OFF_UTC_HOUR if that is set, and comes back with the
 	 * receiver's rail: it is what lets the receiver hot-start
@@ -457,6 +547,9 @@ int hw_domain_init(void)
 		/* Not noted: coming up is not a change, and the server holds the
 		 * state.  A note here read as "it is on" and overrode a server
 		 * that wanted it off. */
+		if (s_bckp_on) {
+			bckp_verify();
+		}
 	}
 
 	/* Rail-sense inputs (v3.1+): always-on status from the load switches.

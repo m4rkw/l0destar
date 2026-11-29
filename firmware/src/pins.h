@@ -42,10 +42,43 @@
 /* Switched-rail status sense inputs (v3.1+).  The 3.3V senses read high
  * while their rail is up; the 12V sense is inverted by a 2N7002 and reads
  * low while PP12V_K is up (CONFIG_APP_BOARD_RAIL_ST_12V_ACTIVE_LOW). */
+/* On v5.0p2 they are ports of the I2C expander, with one more on the
+ * receiver's backup supply, so these are "senses" and not necessarily nRF pins:
+ * read them with hw_rail_sense_get(), never as a GPIO (io_exp_core.h). */
+#ifdef CONFIG_APP_BOARD_HAS_IO_EXPANDER
+#include "io_exp_core.h"
+#define PIN_GPS_RAIL_ST    IO_EXP_SENSE(IO_EXP_GNSS_ST)
+#define PIN_CAN_RAIL_ST    IO_EXP_SENSE(IO_EXP_CAN_ST)
+#define PIN_K3V3_RAIL_ST   IO_EXP_SENSE(IO_EXP_K3V3_ST)
+#define PIN_K12V_RAIL_ST   IO_EXP_SENSE(IO_EXP_K12V_ST)
+#define PIN_BCKP_RAIL_ST   IO_EXP_SENSE(IO_EXP_BCKP_ST)
+#else
 #define PIN_GPS_RAIL_ST    CONFIG_APP_PIN_GPS_RAIL_ST
 #define PIN_CAN_RAIL_ST    CONFIG_APP_PIN_CAN_RAIL_ST
 #define PIN_K3V3_RAIL_ST   CONFIG_APP_PIN_K3V3_RAIL_ST
 #define PIN_K12V_RAIL_ST   CONFIG_APP_PIN_K12V_RAIL_ST
+#define PIN_BCKP_RAIL_ST   (-1)
+#endif
+
+/* v5.0p2: the expander's interrupt, the backup boost's enable signal and the
+ * two low-side outputs.  The symbols exist only where the part does. */
+#ifdef CONFIG_APP_PIN_EXP_INT
+#define PIN_EXP_INT        CONFIG_APP_PIN_EXP_INT
+#else
+#define PIN_EXP_INT        (-1)
+#endif
+#ifdef CONFIG_APP_PIN_BACKUP_PWR
+#define PIN_BACKUP_PWR     CONFIG_APP_PIN_BACKUP_PWR
+#else
+#define PIN_BACKUP_PWR     (-1)
+#endif
+#ifdef CONFIG_APP_PIN_EXTIO1
+#define PIN_EXTIO1         CONFIG_APP_PIN_EXTIO1
+#define PIN_EXTIO2         CONFIG_APP_PIN_EXTIO2
+#else
+#define PIN_EXTIO1         (-1)
+#define PIN_EXTIO2         (-1)
+#endif
 
 /* The AUX domain's rail, as the schematic names it: the GPS antenna bias on
  * boards with the built-in receiver, the whole external receiver on v4.0. */

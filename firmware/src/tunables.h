@@ -56,6 +56,9 @@ int  tun_smart_power_max_defer_s(void);
  * above -90 = nothing is held). */
 int  tun_log_hold_rsrp_dbm(void);
 
+/* v5.0p2's low-side outputs (xe1, xe2) have no accessor: tun_apply() drives
+ * them itself (extio.h). */
+
 /* The built values as "tb=" text (tunables_core.h); returns the length or -1. */
 int tun_built_string(char *out, size_t cap);
 

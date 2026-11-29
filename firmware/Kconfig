@@ -94,21 +94,22 @@ config APP_L_SENSE_TEST
 	  production.
 
 config APP_OBD_MODE
-	int "OBD interface mode (0=none, 1=CAN, 2=K-line, 3=both on v4.0)"
+	int "OBD interface mode (0=none, 1=CAN, 2=K-line, 3=both on v4.0/v5.0p2)"
 	default 0
 	range 0 3 if APP_BOARD_V4_0_FAMILY
 	range 0 2
 	help
-	  Which OBD interface is populated on a v3.1/v3.2/v3.3/v3.4/v4.0 board.
+	  Which OBD interface is populated on a v3.1/v3.2/v3.3/v3.4/v4.0/v5.0p2
+	  board.
 	  The jumper pads select the electrical path; this tells firmware which
 	  rails to test and which protocol driver to start.
 	    0 = no OBD interface (S5R1-S5R4 all open)
 	    1 = CAN bus (S5R1 + S5R3; PP3V3_CAN via CAN_EN)
 	    2 = K-wire / ISO 14230 (S5R2 + S5R4; PP3V3_K + PP12V_K via K_EN)
-	    3 = both (v4.0 only)
-	  v4.0 has no select pads: CAN and K-wire each have their own connector
-	  pins, so both can be fitted and used at once, and the boot self-test
-	  and the board test exercise the rails of each.
+	    3 = both (v4.0 and v5.0p2 only)
+	  v4.0 and v5.0p2 have no select pads: CAN and K-wire each have their own
+	  connector pins, so both can be fitted and used at once, and the boot
+	  self-test and the board test exercise the rails of each.
 	  Ignored on boards other than v3.1+.
 
 config APP_CAN_TEST
@@ -1323,6 +1324,7 @@ config APP_ENGINE_RUNNING_MV
 
 config APP_BACKUP_SUPPLY
 	bool "Inline battery backup module fitted"
+	default y if APP_BOARD_L0DESTAR_V5_0P2
 	default n
 	help
 	  The l0destar inline battery backup holds the tracker's supply at
@@ -1333,6 +1335,13 @@ config APP_BACKUP_SUPPLY
 	  rules are bypassed, and a "backup power" alert is raised once (and a
 	  "car power restored" alert when the rail comes back).  Without the
 	  module a car battery in that band is flat, so leave this off.
+
+	  v5.0p2 has the backup circuit on the board (the same 9.6 V boost,
+	  through a silicon diode), so it is on by default there.  It sends no
+	  pulse on the ignition line: a change on its BACKUP_PWR signal wakes
+	  the sleeping unit instead (APP_PIN_BACKUP_PWR), so a key-on there is
+	  debounced as on a board with no module.  Set n on a unit with no cell
+	  or backup parts fitted.
 
 config APP_BACKUP_MIN_MV
 	int "Backup supply band, lower edge (mV)"
@@ -2307,7 +2316,7 @@ config APP_WEAK_HOLD_MAX_S
 
 config APP_SMART_POWER
 	bool "Intelligent power saving: put off costly parked reports"
-	default n
+	default y
 	help
 	  A parked report from a weak cell costs several times a normal one
 	  (bench: 53-126 mC at -102..-113 dBm RSRP, 146-595 mC at -116..-120,

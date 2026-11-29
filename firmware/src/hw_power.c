@@ -28,6 +28,11 @@ int hw_power_init(void)
 	if (PIN_INA_ALRT >= 0) {
 		gpio_pin_configure(hw_gpio0, PIN_INA_ALRT, GPIO_INPUT);
 	}
+	/* The comparator drives it high and the board's 2.2M holds it low with
+	 * no cell: no pull of the nRF's own, which would outweigh the 2.2M. */
+	if (PIN_BACKUP_PWR >= 0) {
+		gpio_pin_configure(hw_gpio0, PIN_BACKUP_PWR, GPIO_INPUT);
+	}
 	/* The PCBs sense ignition through a 2N7002 open-drain with an external
 	 * 56K pull-up to the always-on 3.3V rail; adding the internal pull-up
 	 * would roughly triple the sense current whenever ignition is on.
@@ -85,6 +90,14 @@ void hw_aux_power_off(void)
 bool hw_power_available(void)
 {
 	return s_ok;
+}
+
+int backup_pwr_read(void)
+{
+	if (PIN_BACKUP_PWR < 0) {
+		return -1;
+	}
+	return gpio_pin_get(hw_gpio0, PIN_BACKUP_PWR) > 0;
 }
 
 /* True when the reading says the inline backup module is carrying the rail.

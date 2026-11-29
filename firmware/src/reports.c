@@ -21,6 +21,8 @@
 
 #include "app.h"
 #include "hw_domain.h"
+#include "io_exp.h"
+#include "pins.h"
 #if IS_ENABLED(CONFIG_APP_FLASH_BACKLOG)
 #include "extflash.h"
 #endif
@@ -157,6 +159,12 @@ static void do_selftest(void)
     char resp[32];
 
     ITEM("modem", modem_at("AT", resp, sizeof(resp)) == 0, (void)0);
+
+    /* v5.0p2: the rails below are read through it, and go unchecked without
+     * it, so it is an item of its own. */
+    if (IS_ENABLED(CONFIG_APP_BOARD_HAS_IO_EXPANDER)) {
+        ITEM("expander", io_exp_get(PIN_GPS_RAIL_ST) >= 0, (void)0);
+    }
 
     bool aux_held = false;
 

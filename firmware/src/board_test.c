@@ -21,6 +21,13 @@
  *   9. Modem + DNS               (needs SIM + APN; resolves www.google.com)
  *  10. K-line loopback           (kline_test(): TX -> transceiver -> RX)
  *  11. CAN loopback              (hw_can_selftest(): internal + external)
+ *  12. Backup switchover         (v5.0p2: pull the 12 V, BACKUP_PWR rises and
+ *                                 the cell holds the rail; put it back)
+ *  13. Low-side outputs          (v5.0p2: each switched on, the operator
+ *                                 checks it and answers y or n)
+ *
+ * v5.0p2 reads the rails of tests 1 and 2 through its I2C expander, and test 1
+ * there covers the receiver's backup supply as well.
  *
  * A failed step is reported and the run continues; steps whose prerequisite
  * hardware failed are skipped (no fix attempt on a dead GPS rail, no OBD rail
@@ -47,7 +54,11 @@
 #include "app.h"
 #include "hw_common.h"
 #include "hw_domain.h"
+#include "io_exp.h"
 #include "pins.h"
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+#include "extio.h"
+#endif
 
 LOG_MODULE_REGISTER(board_test, CONFIG_APP_LOG_LEVEL);
 
@@ -55,7 +66,12 @@ LOG_MODULE_REGISTER(board_test, CONFIG_APP_LOG_LEVEL);
 
 enum tres { R_PASS, R_FAIL, R_SKIP };
 
+/* The last two exist only where the hardware does (v5.0p2). */
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+#define N_TESTS 13
+#else
 #define N_TESTS 11
+#endif
 static enum tres s_res[N_TESTS];
 static const char *const s_name[N_TESTS] = {
 	"GPS rail switching",
@@ -69,6 +85,10 @@ static const char *const s_name[N_TESTS] = {
 	"modem + DNS",
 	"K-line loopback",
 	"CAN loopback",
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+	"backup switchover",
+	"low-side outputs",
+#endif
 };
 
 static void record(int idx, enum tres r)
@@ -178,9 +198,10 @@ static int lvl12(int up)
 	return IS_ENABLED(CONFIG_APP_BOARD_RAIL_ST_12V_ACTIVE_LOW) ? !up : up;
 }
 
-/* Poll a sense pin until it reads `expect`; -1 pin = "no sense fitted" and
- * counts as success (there is nothing to check against). */
-static int wait_sense(int pin, int expect, const char *what)
+/* Poll a sense until it reads `expect`; -1 = "no sense fitted" and counts as
+ * success (there is nothing to check against).  A sense on an expander that
+ * does not answer is a failure. */
+static int wait_sense_for(int pin, int expect, const char *what, int timeout_ms)
 {
 	if (pin < 0) {
 		printk("        %s: no sense line fitted (visual check only)\n",
@@ -188,22 +209,48 @@ static int wait_sense(int pin, int expect, const char *what)
 		return 0;
 	}
 	for (int waited = 0;; waited += 5) {
-		int v = gpio_pin_get(hw_gpio0, pin);
+		int v = hw_rail_sense_get(pin);
 		if (v < 0) {
-			printk("        %s: GPIO read error %d\n", what, v);
+			printk("        %s: sense read error %d\n", what, v);
 			return -EIO;
 		}
 		if (v == expect) {
 			printk("        %s: OK\n", what);
 			return 0;
 		}
-		if (waited >= 500) {
+		if (waited >= timeout_ms) {
 			printk("        %s: expected %d, still %d after %d ms\n",
 			       what, expect, v, waited);
 			return -EFAULT;
 		}
 		k_msleep(5);
 	}
+}
+
+static int wait_sense(int pin, int expect, const char *what)
+{
+	return wait_sense_for(pin, expect, what, 500);
+}
+
+/* v5.0p2: the receiver's backup supply, with the receiver's own rail off.  Off
+ * it is only a capacitor and the receiver's backup current, hence the longer
+ * wait. */
+static bool cycle_gnss_backup(void)
+{
+	bool ok = true;
+
+	if (!hw_gnss_backup_is_on()) {
+		/* Built without APP_GNSS_BACKUP_SUPPLY: never switched on. */
+		return wait_sense_for(PIN_BCKP_RAIL_ST, 0,
+				      "PP3V3_GNSS_BCKP off", 3000) == 0;
+	}
+	ok &= wait_sense(PIN_BCKP_RAIL_ST, 1, "PP3V3_GNSS_BCKP on") == 0;
+	hw_gnss_backup_drop();
+	ok &= wait_sense_for(PIN_BCKP_RAIL_ST, 0, "PP3V3_GNSS_BCKP off",
+			     3000) == 0;
+	hw_gnss_backup_key_on();
+	ok &= wait_sense(PIN_BCKP_RAIL_ST, 1, "PP3V3_GNSS_BCKP back on") == 0;
+	return ok;
 }
 
 /* -- mini sleep (rails down, wake on whatever IRQ the caller armed) --------- */
@@ -265,12 +312,19 @@ static bool test_gps_rail(void)
 	bool ok = true;
 
 	printk("\n=== TEST 1: GPS rail switching ===\n");
+	if (IS_ENABLED(CONFIG_APP_BOARD_HAS_IO_EXPANDER) && !io_exp_ok()) {
+		printk("        GPIO expander (I2C 0x20) not answering: no rail "
+		       "can be checked\n");
+	}
 
 	/* Booted with AUX up; prove the sense agrees, then a full off/on. */
 	ok &= wait_sense(PIN_GPS_RAIL_ST, 1, GPS_RAIL_NAME " on (boot)") == 0;
 
 	hw_domain_release(HW_DOMAIN_AUX, HW_DOMAIN_USER_MAIN);
 	ok &= wait_sense(PIN_GPS_RAIL_ST, 0, GPS_RAIL_NAME " off") == 0;
+	if (PIN_BCKP_RAIL_ST >= 0) {
+		ok &= cycle_gnss_backup();
+	}
 
 	hw_aux_power_on();
 	if (!hw_domain_is_on(HW_DOMAIN_AUX)) {
@@ -908,6 +962,111 @@ static void test_can_loop(int can_rails)
 	record(10, hw_can_selftest() == 0 ? R_PASS : R_FAIL);
 }
 
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+/* A key from the console, or 0. */
+static char key_poll(void)
+{
+	unsigned char c;
+
+	if (s_console == NULL || !device_is_ready(s_console) ||
+	    uart_poll_in(s_console, &c) != 0) {
+		return 0;
+	}
+	return (char)c;
+}
+
+/* -- 12: backup switchover ----------------------------------------------------- */
+
+/* Waits for BACKUP_PWR and the rail to agree: on the cell (high, rail in the
+ * backup band) or on the 12 V supply.  1 met, 0 timed out, -1 's' pressed. */
+static int wait_supply(bool backup, int timeout_s)
+{
+	for (int t = 0; t < timeout_s * 2; t++) {
+		int pin = backup_pwr_read();
+		float v = battery_read_voltage();
+		bool met = backup ? pin == 1 && battery_on_backup(v)
+				  : pin == 0 && v > BACKUP_SUPPLY_MAX;
+
+		if (met) {
+			printk("        OK: BACKUP_PWR %d, rail %.2f V\n", pin,
+			       (double)v);
+			return 1;
+		}
+		if (t % 10 == 0) {
+			printk("        BACKUP_PWR %d, rail %.2f V\n", pin,
+			       (double)v);
+		}
+		for (int i = 0; i < 10; i++) {
+			if (key_poll() == 's') {
+				return -1;
+			}
+			k_msleep(50);
+		}
+	}
+	return 0;
+}
+
+static void test_backup(void)
+{
+	printk("\n=== TEST 12: backup switchover ===\n");
+
+	if (backup_pwr_read() < 0 || !hw_power_available()) {
+		printk("        BACKUP_PWR not read on this build, or no INA\n");
+		record(11, R_SKIP);
+		return;
+	}
+	while (key_poll()) {
+		/* drain, so that only a fresh 's' skips */
+	}
+	printk("        needs the CR123A cell and the 12 V supply (s = skip)\n"
+	       "        switch the 12 V supply OFF, leaving USB connected (120 s)\n");
+
+	int r = wait_supply(true, 120);
+
+	if (r == 1) {
+		printk("        switch the 12 V supply back ON (120 s)\n");
+		r = wait_supply(false, 120);
+	}
+	record(11, r == 1 ? R_PASS : r == 0 ? R_FAIL : R_SKIP);
+}
+
+/* -- 13: low-side outputs ------------------------------------------------------- */
+
+static void test_extio(void)
+{
+	static const int conn_pin[] = { 1, 5 };
+	bool failed = false, unanswered = false;
+
+	printk("\n=== TEST 13: low-side outputs ===\n");
+
+	for (int n = 1; n <= 2; n++) {
+		if ((n == 1 ? PIN_EXTIO1 : PIN_EXTIO2) < 0) {
+			unanswered = true;
+			continue;
+		}
+		while (key_poll()) {
+		}
+		extio_set(n, true);
+		printk("        EXTIO%d ON: connector pin %d should now be pulled "
+		       "to ground\n        y = it is, n = it is not, s = skip "
+		       "(120 s)\n", n, conn_pin[n - 1]);
+
+		char c = 0;
+
+		for (int i = 0; i < 120 * 20 && c != 'y' && c != 'n' && c != 's';
+		     i++) {
+			c = key_poll();
+			k_msleep(50);
+		}
+		extio_set(n, false);
+		printk("        EXTIO%d off\n", n);
+		failed |= (c == 'n');
+		unanswered |= (c != 'y' && c != 'n');
+	}
+	record(12, failed ? R_FAIL : unanswered ? R_SKIP : R_PASS);
+}
+#endif
+
 /* -- driver --------------------------------------------------------------------- */
 
 void board_test_run(void)
@@ -941,6 +1100,10 @@ void board_test_run(void)
 	test_modem(modem_ok);
 	test_kline_loop(k_rails);
 	test_can_loop(can_rails);
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+	test_backup();
+	test_extio();
+#endif
 
 	int pass = 0, fail = 0, skip = 0;
 

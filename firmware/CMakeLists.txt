@@ -70,6 +70,9 @@ target_sources(app PRIVATE src/databuf.c)
 # deep power-down at boot, and a chip nobody parks sits in standby.
 target_sources_ifdef(CONFIG_APP_FLASH_BACKLOG app PRIVATE src/flashlog.c)
 target_sources_ifdef(CONFIG_APP_BOARD_HAS_EXT_FLASH app PRIVATE src/extflash.c)
+# v5.0p2: the TCA6408A with the rail senses, and the two low-side outputs.
+target_sources_ifdef(CONFIG_APP_BOARD_HAS_IO_EXPANDER app PRIVATE src/io_exp.c)
+target_sources_ifdef(CONFIG_APP_BOARD_HAS_EXTIO app PRIVATE src/extio.c)
 # Warnings/errors captured for the server (see src/dbglog.c).
 target_sources_ifdef(CONFIG_APP_DEBUG_LOG app PRIVATE src/dbglog.c)
 

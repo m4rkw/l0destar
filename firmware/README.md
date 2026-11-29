@@ -44,7 +44,7 @@ CONFIG_APP_BOARD_L0DESTAR_V3_0=y
 
 Available: `APP_BOARD_BENCH`, `..._L0DESTAR_V2_1`, `..._V2_1_MINI`,
 `..._V2_5_CAN/_KLINE/_MICRO`, `..._V2_6_CAN/_KLINE/_MICRO`, `..._V3_0`,
-`..._V3_1`, `..._V3_2`, `..._V3_3`, `..._V3_4` (default), `..._V4_0`, `..._V4_0P1`.
+`..._V3_1`, `..._V3_2`, `..._V3_3`, `..._V3_4` (default), `..._V4_0`, `..._V4_0P1`, `..._V5_0P2`.
 Individual pins/flags can still be overridden after the board defaults apply
 (on v3.0, set `CONFIG_APP_BOARD_HAS_CAN=n` or `..._HAS_KLINE=n` to match the
 jumper configuration of the physical board).
@@ -138,6 +138,7 @@ of being ignored. Telemetry `ax/ay/az` are **milli-g** (FS-independent);
 | `hw_common.c` | GPIO init + bit-banged I²C bus |
 | `hw_domain.c` | Switched power-domain sequencing (park/release of pins in AUX/OBD/K domains) |
 | `hw_power.c`  | INA228 voltage, ignition read, INA shutdown/wake, AUX domain wrappers |
+| `io_exp.c` · `extio.c` | v5.0p2: the TCA6408A I²C expander that carries the rail senses (set-up in `io_exp_core.h`) · the two low-side outputs |
 | `hw_can.c`    | MCP2518FD power/domain handling, sleep mode + transceiver standby (XSTBY) |
 | `hw_accel.c`  | ASM330LHHX IMU (accel path): polling + hardware wake interrupt |
 | `hw_kline.c`  | K wire: 5-baud init bit-banged, data bytes on UARTE1; vehicle discovery and the runtime session ([KWIRE.md](KWIRE.md), [KWIRE_QUICKSTART.md](KWIRE_QUICKSTART.md)) |

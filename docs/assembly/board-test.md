@@ -135,9 +135,9 @@ CONFIG_APP_APN="your.apn"
 The script asks three things:
 
 1. **Board version.** Choose the revision you built: **v4.0** for a v4.0 board, **v4.0p1** for the first v4.0
-   prototype (`hardware/l0destar_v4.0_prototype1`), **v3.4** for a v3.4 board.
+   prototype (`hardware/l0destar_v4.0_prototype1`), **v5.0p2** for a v5.0p2 board, **v3.4** for a v3.4 board.
 2. **OBD interface**: none, CAN or K-wire (ISO 14230), matching the parts and pads
-   you fitted. A v4.0 or v4.0p1 has a fourth choice, **CAN + K-wire**, because the two circuits have separate
+   you fitted. A v4.0, v4.0p1 or v5.0p2 has a fourth choice, **CAN + K-wire**, because the two circuits have separate
    connector pins and can both be fitted; the test then covers the rails and the loopback of each.
 3. **APN.** It shows the APN it found and where it found it. It only asks if it finds none, and
    leaving the answer empty skips the modem test.
@@ -173,6 +173,15 @@ Useful `screen` keys: `Ctrl-A [` scrolls back, `Ctrl-A d` detaches (reattach wit
 | 9 | Modem and DNS | Nothing | The SIM is detected, the modem registers with your APN, and `www.google.com` resolves. Skipped when there is no SIM. |
 | 10 | K-line loopback | Nothing | The K-wire transceiver echoes what is sent through it, and the L-line FET works where it is fitted. Skipped without a K-wire interface or if its own rails failed. |
 | 11 | CAN loopback | Nothing | The MCP2518FD passes its internal and external (through the transceiver) loopback modes. No other device on the bus is needed. Skipped without a CAN interface or if its own rail failed. |
+
+A v5.0p2 build reads the rails through the board's I2C expander (test 1 fails if it does not
+answer), its test 1 also switches the receiver's backup supply off and on again, and two more
+tests follow:
+
+| # | Test | What you do | Passes when |
+|---|---|---|---|
+| 12 | Backup switchover | With the CR123A cell fitted, switch the 12V supply off within 120 seconds, leaving USB connected, then on again when asked; `s` skips | `BACKUP_PWR` goes high with the rail in the backup band, then low with the rail back above it. |
+| 13 | Low-side outputs | For each output in turn, check that its connector pin (1, then 5) is pulled to ground - a meter across a resistor to 12V, say - and answer `y` or `n`; `s` skips | Both answered `y`. |
 
 Keep the voltage step in test 5 modest - from 12V up to about 13V and back is plenty.
 

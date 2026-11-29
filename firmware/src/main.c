@@ -26,6 +26,11 @@
 #include "pins.h"
 #include "install.h"
 #include "stream_batch.h"
+#include "backup_pwr.h"
+#include "io_exp.h"
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+#include "extio.h"
+#endif
 #include "smart_power.h"
 #include "tow_wake.h"
 #if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
@@ -163,6 +168,75 @@ static void ign_irq_disable(void)
     gpio_pin_interrupt_configure(hw_gpio0, PIN_IGN_SENSE, GPIO_INT_DISABLE);
     ignition_sense_hold(false);
 }
+
+/* -- backup power signal (v5.0p2, BACKUP_PWR) ------------------------------- */
+/* On the board that has it, a change of the signal wakes the sleeping unit,
+ * which then reads the rail to see what happened (backup_pwr.h).  The inline
+ * module has no such signal and wakes it with a pulse on the ignition line. */
+#define HAS_BACKUP_PWR (PIN_BACKUP_PWR >= 0)
+/* What backup_cut_confirm() was woken by, for its log lines. */
+#define BACKUP_CUE (HAS_BACKUP_PWR ? "BACKUP_PWR rose" : "the pulse")
+
+#if PIN_BACKUP_PWR >= 0
+static struct gpio_callback s_bkp_cb;
+static bool s_bkp_cb_installed;
+static struct bkp_pwr s_bkp;
+
+static void bkp_isr(const struct device *dev, struct gpio_callback *cb,
+                    uint32_t pins)
+{
+    /* A level trigger, so disarmed here: see ign_isr.  The loop reads the
+     * level itself, so there is nothing to latch. */
+    gpio_pin_interrupt_configure(dev, PIN_BACKUP_PWR, GPIO_INT_DISABLE);
+    k_sem_give(&s_wake_sem);
+}
+
+static void bkp_irq_disable(void)
+{
+    gpio_pin_interrupt_configure(hw_gpio0, PIN_BACKUP_PWR, GPIO_INT_DISABLE);
+}
+
+/* Wait for the signal to leave the level last acted on; fires at once if it
+ * already has.  Level, not edge, for the sleep current (see ign_irq_arm). */
+static void bkp_irq_arm(void)
+{
+    if (!s_bkp_cb_installed) {
+        gpio_init_callback(&s_bkp_cb, bkp_isr, BIT(PIN_BACKUP_PWR));
+        gpio_add_callback(hw_gpio0, &s_bkp_cb);
+        s_bkp_cb_installed = true;
+    }
+    if (!bkp_pwr_watched(&s_bkp, k_uptime_get())) {
+        bkp_irq_disable();
+        return;
+    }
+    gpio_pin_interrupt_configure(hw_gpio0, PIN_BACKUP_PWR,
+                                 s_bkp.handled ? GPIO_INT_LEVEL_LOW
+                                               : GPIO_INT_LEVEL_HIGH);
+}
+
+static void bkp_sleep_start(void)
+{
+    bkp_pwr_start(&s_bkp, s_backup_seen);
+}
+
+static int bkp_sleep_s(int secs)
+{
+    return bkp_pwr_wait_s(&s_bkp, k_uptime_get(), secs);
+}
+
+/* A change the sleep loop has not acted on yet.  The rail may be on its way
+ * between the car's level and the cell's, which reads as a flat battery. */
+static bool bkp_changed(void)
+{
+    return bkp_pwr_pending(&s_bkp, backup_pwr_read() == 1, k_uptime_get());
+}
+#else
+static inline void bkp_irq_disable(void) {}
+static inline void bkp_irq_arm(void) {}
+static inline void bkp_sleep_start(void) {}
+static inline int bkp_sleep_s(int secs) { return secs; }
+static inline bool bkp_changed(void) { return false; }
+#endif
 
 /* -- console suspend across the sleep wait ---------------------------------- */
 /* An enabled UARTE holds the HF clock even with no traffic (~600-900 uA at
@@ -1203,10 +1277,11 @@ static bool ign_back_from_crank(void)
     return false;
 }
 
-/* After a pulse on the ignition line with the backup module fitted: was it
- * the module taking over the rail?  Watched rather than read once, because
- * the pulse comes before the rail has fallen to the module's level (see
- * BACKUP_SETTLE_MS).  A cut is the rail falling into the band and staying
+/* After a pulse on the ignition line with the backup module fitted, or
+ * BACKUP_PWR going high: is the backup supply taking over the rail?  Watched
+ * rather than read once, because the pulse comes before the rail has fallen to
+ * the module's level (see BACKUP_SETTLE_MS), and BACKUP_PWR does too.  A cut
+ * is the rail falling into the band and staying
  * there with the line off.  The watch ends early when the line comes back on
  * (a key, or a crank finishing) or the rail holds steady above the band (the
  * car is still connected).  *v comes in as the reading just taken and goes
@@ -1224,8 +1299,13 @@ static bool backup_cut_confirm(float *v)
         int     t = (int)(now - start);
 
         if (*v < 0) {
-            LOG_WRN("wake: no rail reading - cannot tell whether that pulse "
-                    "was the backup module");
+            LOG_WRN("wake: no rail reading - cannot tell whether the car "
+                    "supply was cut");
+            return false;
+        }
+        if (backup_pwr_read() == 0) {
+            LOG_INF("wake: BACKUP_PWR low again %d ms into the rail watch "
+                    "(%.2fV) — not a cut", t, (double)*v);
             return false;
         }
         if (ignition_read() == 0) {
@@ -1239,8 +1319,8 @@ static bool backup_cut_confirm(float *v)
             }
             if (now - in_band_ms >= BACKUP_CONFIRM_MS) {
                 LOG_WRN("wake: rail in the backup band at %.2fV, %d ms after "
-                        "the pulse - backup module, reporting the cut",
-                        (double)*v, (int)(in_band_ms - start));
+                        "%s - on the backup supply, reporting the cut",
+                        (double)*v, (int)(in_band_ms - start), BACKUP_CUE);
                 return true;
             }
         } else {
@@ -1257,8 +1337,8 @@ static bool backup_cut_confirm(float *v)
             }
         }
         if (t >= BACKUP_SETTLE_MS) {
-            LOG_INF("wake: rail still %.2fV %d s after the pulse — not a cut",
-                    (double)*v, BACKUP_SETTLE_MS / 1000);
+            LOG_INF("wake: rail still %.2fV %d s after %s — not a cut",
+                    (double)*v, BACKUP_SETTLE_MS / 1000, BACKUP_CUE);
             return false;
         }
         watchdog_kick();
@@ -1266,6 +1346,55 @@ static bool backup_cut_confirm(float *v)
         *v = battery_read_voltage();
     }
 }
+
+#if PIN_BACKUP_PWR >= 0
+/* Acts on a change of BACKUP_PWR: what the rail says happened, if anything the
+ * loop did not know. */
+static enum bkp_pwr_look bkp_service(void)
+{
+    bool level = backup_pwr_read() == 1;
+    int64_t now = k_uptime_get();
+
+    if (!bkp_pwr_pending(&s_bkp, level, now)) {
+        return BKP_PWR_LOOK_NONE;
+    }
+    console_resume();
+    if (bkp_pwr_take(&s_bkp, level, now)) {
+        LOG_WRN("BACKUP_PWR changed %d times in under %d s — not watched for "
+                "%d s", BKP_PWR_BURST, BKP_PWR_BURST_MS / 1000,
+                BKP_PWR_HOLD_MS / 1000);
+    }
+
+    enum bkp_pwr_look look = bkp_pwr_look_for(level, s_backup_seen);
+
+    if (look == BKP_PWR_LOOK_NONE) {
+        return look;
+    }
+    watchdog_kick();
+    if (look == BKP_PWR_LOOK_RESTORE) {
+        k_msleep(BACKUP_CONFIRM_MS);    /* as a returning supply settles */
+    }
+    hw_power_wake();
+
+    float v = battery_read_voltage();
+    bool confirmed;
+
+    LOG_INF("wake: BACKUP_PWR %s, rail %.2fV", level ? "high" : "low",
+            (double)v);
+    if (look == BKP_PWR_LOOK_CUT) {
+        confirmed = backup_cut_confirm(&v);
+    } else {
+        confirmed = backup_pwr_read() == 0 && v > BACKUP_SUPPLY_MAX;
+        if (confirmed) {
+            LOG_WRN("wake: rail %.2fV - car supply back, reporting it",
+                    (double)v);
+        }
+    }
+    battery_v = v;
+    hw_power_shutdown();    /* the report wakes it again */
+    return confirmed ? look : BKP_PWR_LOOK_NONE;
+}
+#endif
 
 /* The 6D orientation tamper check in the sleep loop, and the flag it
  * keeps across wakes.  TODO: re-enable once the unit is permanently
@@ -1282,6 +1411,7 @@ static void sleep_key_on(void)
     s_key_wake = true;
     movement_reset();
     ign_irq_disable();
+    bkp_irq_disable();
     accel_irq_disable();
     LOG_INF("wake: INA228 wake");
     hw_power_wake();
@@ -1334,6 +1464,7 @@ static bool low_battery_lockout(void)
     led_all_off();
     accel_irq_disable();    /* INT1 off, routing cleared ... */
     accel_power_down();     /* ... and both sensors in power-down */
+    bkp_irq_disable();      /* the rail look below finds the backup supply */
     hw_power_shutdown();
 
     for (;;) {
@@ -1342,6 +1473,7 @@ static bool low_battery_lockout(void)
         if (atomic_get(&s_ign_int_flag)) {
             k_sem_give(&s_wake_sem);
         }
+        io_exp_int_clear();
         console_suspend();
         /* The ignition ends the wait at once; failing that, the rail is
          * looked at every LOCKOUT_RECHECK_S, so a battery that comes back on
@@ -1354,6 +1486,7 @@ static bool low_battery_lockout(void)
                 break;
             }
             watchdog_kick();
+            io_exp_int_clear();
         }
         bool by_key = atomic_clear(&s_ign_int_flag) != 0;
 
@@ -1506,6 +1639,7 @@ static void do_sleep(void)
     bool backup_wake = false;
     bool restore_wake = false;
 
+    bkp_sleep_start();
     ign_irq_enable();
     atomic_clear(&s_ign_int_flag);
     int ign_before = ignition_read();
@@ -1521,6 +1655,7 @@ static void do_sleep(void)
             console_resume();
             atomic_set(&s_report_owed, 0);
             ign_irq_disable();
+            bkp_irq_disable();
             accel_irq_disable();
             hw_power_wake();
             hw_aux_power_on();
@@ -1542,6 +1677,7 @@ static void do_sleep(void)
         int modem_check_s = modem_awake_check_s();
         if (modem_check_s > 0 && sleep_secs > modem_check_s)
             sleep_secs = modem_check_s;
+        sleep_secs = bkp_sleep_s(sleep_secs);
         if (sleep_secs < 1) sleep_secs = 1;
         hw_gnss_backup_cutoff(sleep_secs, s_backup_seen);
 
@@ -1550,6 +1686,8 @@ static void do_sleep(void)
          * ISR disarms itself, and a level already present when the sense is
          * re-enabled fires immediately, which the reset would swallow. */
         ign_irq_enable();
+        /* Likewise BACKUP_PWR, which fires at once if it changed meanwhile. */
+        bkp_irq_arm();
         /* A pulse that landed while this pass was busy (a report, the tilt
          * debounce) is latched but its semaphore was just reset: give it
          * back so the wait returns at once instead of at the next timer. */
@@ -1567,6 +1705,10 @@ static void do_sleep(void)
         if (resend_owed && modem_is_registered()) {
             k_sem_give(&s_wake_sem);
         }
+        /* The rails this pass switched have changed what the expander reads:
+         * release its interrupt, or it draws through its pull-up all sleep.
+         * And again each slice, for a rail that is slow to fall. */
+        io_exp_int_clear();
         int64_t t0 = k_uptime_get();
         console_suspend();
         /* Waited out in slices so the watchdog keeps being fed: a sleep
@@ -1583,6 +1725,7 @@ static void do_sleep(void)
                 break;
             }
             watchdog_kick();
+            io_exp_int_clear();
         }
         int64_t woke_ms = k_uptime_get();
         int elapsed = (int)((woke_ms - t0) / 1000);
@@ -1601,6 +1744,7 @@ static void do_sleep(void)
                      !atomic_get(&s_ign_int_flag) &&
                      !atomic_get(&s_accel_int_flag) &&
                      !resend_owed && !backup_wake && !restore_wake &&
+                     !bkp_changed() &&
                      !(report_interval() > 0 &&
                        telemetry_remaining - elapsed <= 0);
         if (!quiet) {
@@ -1646,8 +1790,12 @@ static void do_sleep(void)
         if (ign_int || ign_now != ign_before) {
             uint32_t since = ign_int ? (uint32_t)atomic_get(&s_ign_int_ms)
                                      : k_uptime_get_32();
-            int window = IS_ENABLED(CONFIG_APP_BACKUP_SUPPLY)
-                             ? BACKUP_PULSE_MAX_MS : IGN_WAKE_DEBOUNCE_MS;
+            /* Only the inline module pulses this line.  Where BACKUP_PWR
+             * says it instead, a key is debounced as with no module. */
+            bool module_pulses = IS_ENABLED(CONFIG_APP_BACKUP_SUPPLY) &&
+                                 !HAS_BACKUP_PWR;
+            int window = module_pulses ? BACKUP_PULSE_MAX_MS
+                                       : IGN_WAKE_DEBOUNCE_MS;
             int on_ms;
 
             console_resume();
@@ -1665,7 +1813,7 @@ static void do_sleep(void)
                             "rail %.2fV",
                             (int)(k_uptime_get_32() - since), (double)v);
                 }
-                if (IS_ENABLED(CONFIG_APP_BACKUP_SUPPLY) && !s_backup_seen &&
+                if (module_pulses && !s_backup_seen &&
                     backup_cut_confirm(&v)) {
                     backup_wake = true;
                     backup_woke = true;
@@ -1690,9 +1838,30 @@ static void do_sleep(void)
             }
             ign_before = ignition_read();
         }
+#if PIN_BACKUP_PWR >= 0
+        /* Ahead of the rail check below: on a cut the rail passes through
+         * what that would take for a flat battery. */
+        if (!key_wake && !backup_wake && !restore_wake) {
+            enum bkp_pwr_look change = bkp_service();
+
+            if (change == BKP_PWR_LOOK_CUT) {
+                backup_wake = true;
+                backup_woke = true;
+                s_backup_seen = true;
+                hw_gnss_backup_on_battery(true);
+                telemetry_remaining = 0;
+            } else if (change == BKP_PWR_LOOK_RESTORE) {
+                s_backup_seen = false;
+                hw_gnss_backup_on_battery(false);
+                restore_wake = true;
+            }
+        }
+#endif
         /* The rail, every pass and on every key: a car battery under the
-         * power-off level locks the unit out before anything else starts. */
-        if (rail_low()) {
+         * power-off level locks the unit out before anything else starts.
+         * (A BACKUP_PWR change that came in since the look above waits for
+         * the next pass, which is at once.) */
+        if ((key_wake || !bkp_changed()) && rail_low()) {
             console_resume();
             LOG_WRN("battery under %.2fV - lockout until the key is on and "
                     "the rail is back", (double)BATTERY_POWEROFF_LEVEL);
@@ -2097,6 +2266,15 @@ static void do_sleep(void)
             modem_power_off();
         }
 
+        /* BACKUP_PWR changed while this pass was busy: the rail may be on its
+         * way down, which the gates below would take for a flat battery.  The
+         * next pass, at once, looks at that before it reports. */
+        if (telemetry_remaining <= 0 && report_interval() > 0 &&
+            !backup_wake && !restore_wake && bkp_changed()) {
+            telemetry_remaining = 1;
+            goto pass_end;
+        }
+
         /* --- timer telemetry (and the report a backup or restore owes) --- */
         if ((telemetry_remaining <= 0 && report_interval() > 0) ||
             backup_wake || restore_wake) {
@@ -2465,6 +2643,7 @@ pass_end:
             s_key_wake = true;
             movement_reset();
             ign_irq_disable();
+            bkp_irq_disable();
             accel_irq_disable();
             LOG_INF("wake: INA228 wake");
             hw_power_wake();
@@ -2569,6 +2748,7 @@ static void ign_sleep_wait(int64_t ms, bool accel_low)
             k_sem_give(&s_wake_sem);
         }
     }
+    io_exp_int_clear();     /* see do_sleep */
     console_suspend();
     (void)k_sem_take(&s_wake_sem, K_MSEC(CLAMP(ms, 1, WATCHDOG_SLEEP_SLICE_S * 1000)));
     watchdog_kick();
@@ -2957,6 +3137,9 @@ int main(void)
     }
 
     hw_domain_init();
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+    extio_init();           /* off until the server's first reply says */
+#endif
 #if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
     /* The flash into deep power-down, where it stays until the backlog needs
      * it: in standby it would draw 5 to 24 uA for as long as the unit is up.

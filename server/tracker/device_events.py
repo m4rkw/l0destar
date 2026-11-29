@@ -334,6 +334,8 @@ TUNABLE_TEXT = {
     'smart_power_battery_drop_mv': ('Power saving battery drop report', None),
     'smart_power_max_defer_s': ('Power saving longest report gap', 'set to %s s'),
     'log_hold_rsrp_dbm': ('Weak-signal log hold', None),
+    'extio1': ('Output EXTIO1', None),
+    'extio2': ('Output EXTIO2', None),
 }
 
 
@@ -341,6 +343,8 @@ def tunable_text(column, value):
     """The line for a runtime tunable set to ``value``, None (a NULL column)
     meaning the unit is back on the value it was built with."""
     label, how = TUNABLE_TEXT[column]
+    if column in ('extio1', 'extio2') and value is None:
+        return '%s cleared (off)' % label
     if value is None or value == '':
         return '%s back to the built value' % label
     if column == 'obd_pids':

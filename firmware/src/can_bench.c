@@ -298,10 +298,10 @@ static int int_pin(void)
 
 static int rail_pin(void)
 {
-	if (PIN_CAN_RAIL_ST < 0) {
+	if (!hw_rail_sense_present(PIN_CAN_RAIL_ST)) {
 		return -1;
 	}
-	return gpio_pin_get(hw_gpio0, PIN_CAN_RAIL_ST);
+	return hw_rail_sense_get(PIN_CAN_RAIL_ST);
 }
 
 /* --- configuration --------------------------------------------------------- */

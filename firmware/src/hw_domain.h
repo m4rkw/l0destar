@@ -89,6 +89,16 @@ void hw_gnss_backup_gx(int mode, int from_utc, int to_utc);
 /* True while the enable is driven high. */
 bool hw_gnss_backup_is_on(void);
 
+/* v5.0p2: the supply did not read up the last time it was switched on (already
+ * logged and alerted).  Always false on a board with no sense on it. */
+bool hw_gnss_backup_faulted(void);
+
+/* A rail sense (pins.h, PIN_*_RAIL_ST): an nRF pin or an expander port.
+ * hw_rail_sense_get() is its level, or -errno; hw_rail_sense_present() is false
+ * for one that is not fitted or sits on an expander that did not answer. */
+int  hw_rail_sense_get(int sense);
+bool hw_rail_sense_present(int sense);
+
 /* The changes of the receiver's backup supply the server has not been told of
  * (each cut-off and return, not the state at boot), as the text of a bk=
  * field: "<state>:<age_s>|..." oldest first (backup_log.h).  Returns its

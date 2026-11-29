@@ -1371,6 +1371,27 @@ def test_tunables_api_round_trip(client, device, database, bearer):
         assert mine[0]['tow_tilt_deg'] is None and 'obd_alerts' in mine[0]
 
 
+def test_outputs_round_trip(client, device, database, bearer):
+    """extio1/extio2 (v5.0p2): set by /command and /config, carried in tu=."""
+    def reply():
+        row = database.one('SELECT * FROM `device` WHERE `id` = %s', (device['id'],))
+        return telemetry.build_response(row, db.web, logs.udp)
+
+    posted = client.post('/api/1.0/command', headers=bearer, json={
+        'imei': device['imei'], 'command': 'extio1=1'})
+    assert posted.get_json()['status'] == 'ok'
+    assert ',tu=xe1:1,' in reply()
+
+    posted = client.post('/api/1.0/config', headers=bearer, json={
+        'imei': device['imei'], 'xe1': None, 'xe2': 1})
+    assert posted.get_json()['status'] == 'ok'
+    assert ',tu=xe2:1,' in reply()
+    got = client.get('/api/1.0/config?imei=%s' % device['imei'], headers=bearer).get_json()
+    assert (got['xe1'], got['xe2']) == (None, 1)
+    events = [r['text'] for r in database.all('SELECT `text` FROM `device_event`')]
+    assert 'Output EXTIO1 on' in events and 'Output EXTIO1 cleared (off)' in events
+
+
 # -- dropout and watchdog-reset alerts ---------------------------------------
 
 def test_alert_settings_api_round_trip(client, device, database, bearer):

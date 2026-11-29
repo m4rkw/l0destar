@@ -25,6 +25,7 @@ EVERY = {
     'smart_power': 1, 'smart_power_rsrp_dbm': -116, 'smart_power_battery_mv': 12400,
     'smart_power_battery_drop_mv': 40, 'smart_power_max_defer_s': 86400,
     'log_hold_rsrp_dbm': -116,
+    'extio1': 1, 'extio2': 1,
 }
 CODES = {'tow_tilt_deg': 'xtt', 'parked_impact_mg': 'xpi', 'impact_immediate_mg': 'xii',
          'accel_alert_priority': 'xap', 'accel_alert_backoff_s': 'xab',
@@ -36,7 +37,7 @@ CODES = {'tow_tilt_deg': 'xtt', 'parked_impact_mg': 'xpi', 'impact_immediate_mg'
          'weak_hold_rsrp_dbm': 'xwr', 'weak_hold_snr_db': 'xws', 'weak_hold_max_s': 'xwm',
          'smart_power': 'xsp', 'smart_power_rsrp_dbm': 'xsr', 'smart_power_battery_mv': 'xsb',
          'smart_power_battery_drop_mv': 'xsd', 'smart_power_max_defer_s': 'xsm',
-         'log_hold_rsrp_dbm': 'xlh'}
+         'log_hold_rsrp_dbm': 'xlh', 'extio1': 'xe1', 'extio2': 'xe2'}
 
 
 class Bare:
@@ -80,7 +81,7 @@ def test_all_set_and_the_obd_commas_become_pipes():
     assert token == ('xtt:8;xpi:900;xii:700;xap:-1;xab:86400;'
                      'xoa:coolant>=95|rpm>6500|stft<-12.5/2;xop:0C050B;xis:30;xbw:11900;xbp:11000;'
                      'xds:1;xdi:900;xim:0;xia:1;xic:1;xdd:60;xns:3600;xrp:20;xlw:0;xwr:-115;xws:-6;xwm:60;'
-                     'xsp:1;xsr:-116;xsb:12400;xsd:40;xsm:86400;xlh:-116')
+                     'xsp:1;xsr:-116;xsb:12400;xsd:40;xsm:86400;xlh:-116;xe1:1;xe2:1')
     assert ',' not in token
     assert reply(**EVERY).endswith(',le=1,tu=' + token + ',im=0,gx=off,os=0')
 
@@ -99,6 +100,29 @@ def test_command_sets_the_power_saving_tunables(client, web, bearer):
     assert response.get_json()['status'] == 'ok'
     assert updates(web)[-1][1] == [1, 0, -110, 1]
     assert not [w for w in web.writes if w[0].startswith('INSERT INTO `command`')]
+
+
+def test_command_switches_an_output_and_the_reply_carries_it(client, web, bearer):
+    response = post(client, '/command', bearer, command='extio1=1,extio2=0')
+    assert response.get_json()['status'] == 'ok'
+    assert updates(web)[-1][1] == [1, 0, 1]
+    assert not [w for w in web.writes if w[0].startswith('INSERT INTO `command`')]
+    assert texts(web) == ['Output EXTIO1 on', 'Output EXTIO2 off']
+    assert reply(extio1=1, extio2=0).endswith(',le=1,tu=xe1:1;xe2:0,im=0,gx=off,os=0')
+
+
+@pytest.mark.parametrize('command', ['extio1=2', 'extio1=-1', 'extio2=on'])
+def test_command_refuses_a_bad_output_value(client, web, bearer, command):
+    assert post(client, '/command', bearer, command=command).status_code == 400
+    assert updates(web) == []
+
+
+def test_config_takes_and_clears_an_output(client, web, bearer):
+    assert post(client, '/config', bearer, xe1=1).status_code == 200
+    assert updates(web)[-1][1] == [1, 1]
+    assert post(client, '/config', bearer, xe1=None).status_code == 200
+    assert updates(web)[-1][1] == [None, 1]
+    assert post(client, '/config', bearer, xe2=True).status_code == 400
 
 
 # -- the rule grammar --------------------------------------------------------------
@@ -287,6 +311,9 @@ def test_command_checks_the_battery_pair(client, web, bearer):
     ('log_hold_rsrp_dbm', -116, 'Weak-signal log hold at RSRP -116 dBm or below'),
     ('log_hold_rsrp_dbm', 0, 'Weak-signal log hold off'),
     ('log_hold_rsrp_dbm', None, 'Weak-signal log hold back to the built value'),
+    ('extio1', 1, 'Output EXTIO1 on'),
+    ('extio2', 0, 'Output EXTIO2 off'),
+    ('extio1', None, 'Output EXTIO1 cleared (off)'),
 ])
 def test_setting_text(column, value, text):
     assert ev.setting_text(column, value) == text
@@ -300,7 +327,7 @@ def test_every_tunable_has_wording():
 
 TB = ('xtt:8;xpi:900;xii:700;xap:-1;xab:86400;xoa:coolant>=95|rpm>6500;xop:0C05;xis:30;'
       'xbw:11900;xbp:11000;xds:1;xdi:900;xim:0;xia:1;xic:1;xdd:60;xns:3600;xrp:20;xlw:0;xwr:-115;xws:-6;xwm:60;'
-      'xsp:0;xsr:-116;xsb:12400;xsd:40;xsm:86400;xlh:0')
+      'xsp:0;xsr:-116;xsb:12400;xsd:40;xsm:86400;xlh:0;xe1:0;xe2:0')
 
 
 def test_tb_parses_every_code_and_turns_pipes_into_commas():

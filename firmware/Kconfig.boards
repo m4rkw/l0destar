@@ -116,6 +116,26 @@
 #              carries CAN and the K wire together.  A unit built without the CAN
 #              parts has no controller on the flash's bus and sets
 #              APP_PIN_CAN_SCK, _SDI and _SDO to -1 (APP_BOARD_HAS_EXT_FLASH).
+#   v5.0p2     (read from the KiCad PCB in ~/Documents/l0destar_v5.0p2 as saved
+#              on 2026-11-23; electrically the same as
+#              ../hardware/l0destar_v5.0p1).  v4.0p2's receiver, rail enables,
+#              CAN, K wire and flash on another header map; the flash now has a
+#              bus of its own.  New: the battery backup on the board (CR123A,
+#              boost, switchover below ~10 V; APP_BACKUP_SUPPLY on by default,
+#              as the rail sits at ~9 V on the cell), a TCA6408A I2C expander
+#              at 0x20 (interrupt EXP_INT, P0.19, open drain, 10K pull-up),
+#              BACKUP_PWR on P0.23 and two low-side outputs, EXTIO1 P0.10 and
+#              EXTIO2 P0.24 (2N7002, 1K gate resistor, 100K pull-down, drains
+#              on connector pins 1 and 5).  The rail senses moved to the
+#              expander (src/io_exp.c), with a new one for the receiver's
+#              backup supply: P0 PP3V3_CAN_ST, P1 PP3V3_K_ST, P2 PP12V_K_ST
+#              (inverted, as before), P3 PP3V3_GNSS_ST, P4 PP3V3_GNSS_BCKP_ST;
+#              P5-P7 not connected.  BACKUP_PWR is the output of the comparator
+#              that enables the boost (TLV3012 on the cell): high once the car
+#              supply is under ~10.1 V, low again over ~11.2 V, and low with no
+#              cell.  Gone: K_SLEEP (SLP_N is pulled up to PP3V3_K, so the
+#              transceiver is awake whenever that rail is up) and the
+#              receiver's TIMEPULSE.
 
 choice APP_BOARD
 	prompt "Carrier board"
@@ -180,6 +200,9 @@ config APP_BOARD_L0DESTAR_V4_0P1
 config APP_BOARD_L0DESTAR_V4_0P2
 	bool "l0destar v4.0p2 (second v4.0 prototype: SPI flash, no L wire)"
 
+config APP_BOARD_L0DESTAR_V5_0P2
+	bool "l0destar v5.0p2 (on-board battery backup, GPIO expander)"
+
 endchoice
 
 # Stable identifier for the selected carrier board, published in the FOTA
@@ -210,6 +233,7 @@ config APP_BOARD_ID
 	default "v4.0"   if APP_BOARD_L0DESTAR_V4_0
 	default "v4.0p1" if APP_BOARD_L0DESTAR_V4_0P1
 	default "v4.0p2" if APP_BOARD_L0DESTAR_V4_0P2
+	default "v5.0p2" if APP_BOARD_L0DESTAR_V5_0P2
 	default "unknown"
 
 config APP_BOARD_IS_L0DESTAR
@@ -221,10 +245,13 @@ config APP_BOARD_IS_L0DESTAR
 # v4.0p2 has the options but its own pin map: every pin it moves has a line of
 # its own ahead of the family's (the first default whose condition holds is the
 # one used), so a pin added to the family later has to be looked at for p2 too.
+# v5.0p2 is in the family on the same terms (receiver, split OBD domains, XSTBY,
+# OBD mode 3), with lines of its own for its pins and for the rail senses it
+# does not have.
 config APP_BOARD_V4_0_FAMILY
 	bool
 	default y if APP_BOARD_L0DESTAR_V4_0 || APP_BOARD_L0DESTAR_V4_0P1 || \
-		     APP_BOARD_L0DESTAR_V4_0P2
+		     APP_BOARD_L0DESTAR_V4_0P2 || APP_BOARD_L0DESTAR_V5_0P2
 
 # --- fitted-hardware capability flags ---------------------------------------
 # Defaults follow the PCB; each can be overridden (e.g. a v3.0 built with only
@@ -252,6 +279,7 @@ config APP_BOARD_HAS_KLINE
 config APP_L_SEND_ENABLED
 	bool "Allow driving the K-wire L line (L_SEND)"
 	default n if APP_BOARD_L0DESTAR_V4_0P2
+	default n if APP_BOARD_L0DESTAR_V5_0P2
 	default y if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY || \
 		     APP_BOARD_BENCH
 	default n
@@ -366,6 +394,7 @@ config APP_IGN_PULSED_PULLUP
 
 config APP_PIN_K1_TX
 	int "K-line TX pin"
+	default 5  if APP_BOARD_L0DESTAR_V5_0P2
 	default 5  if APP_BOARD_L0DESTAR_V2_1
 	default 0  if APP_BOARD_L0DESTAR_V2_5_KLINE || APP_BOARD_L0DESTAR_V2_6_KLINE
 	default 2  if APP_BOARD_L0DESTAR_V3_0
@@ -377,6 +406,7 @@ config APP_PIN_K1_TX
 
 config APP_PIN_K1_RX
 	int "K-line RX pin"
+	default 6  if APP_BOARD_L0DESTAR_V5_0P2
 	default 4  if APP_BOARD_L0DESTAR_V2_1
 	default 1  if APP_BOARD_L0DESTAR_V2_5_KLINE || APP_BOARD_L0DESTAR_V2_6_KLINE
 	default 4  if APP_BOARD_L0DESTAR_V3_0
@@ -399,6 +429,7 @@ config APP_PIN_K2_RX
 
 config APP_PIN_L_SEND
 	int "K-wire L-line send pin (gates the L pulldown FET)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 3  if APP_BOARD_L0DESTAR_V2_1
 	default 19 if APP_BOARD_L0DESTAR_V2_5_KLINE
 	default 17 if APP_BOARD_L0DESTAR_V2_6_KLINE
@@ -410,6 +441,7 @@ config APP_PIN_L_SEND
 
 config APP_PIN_L_SENSE
 	int "K-wire L-line sense pin (v3.3+; must be an AIN pin, P0.13-P0.20)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 14 if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4
 	default -1 if APP_BOARD_L0DESTAR_V4_0P2
 	default 13 if APP_BOARD_V4_0_FAMILY
@@ -442,6 +474,7 @@ config APP_PIN_L_RECV
 
 config APP_PIN_K_EN
 	int "K-line rail enable pin (v2.5K/v2.6K: 5V/12V; v3.1: PP3V3_K + PP12V_K)"
+	default 7  if APP_BOARD_L0DESTAR_V5_0P2
 	default 23 if APP_BOARD_L0DESTAR_V2_5_KLINE || APP_BOARD_L0DESTAR_V2_6_KLINE
 	default 6  if APP_BOARD_L0DESTAR_V4_0P2
 	default 10 if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
@@ -450,6 +483,7 @@ config APP_PIN_K_EN
 
 config APP_PIN_K_SLEEP
 	int "TJA1027T SLP_N pin (v3.0+; high = awake)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 3  if APP_BOARD_L0DESTAR_V3_0
 	default 4  if APP_BOARD_L0DESTAR_V4_0P2
 	default 2  if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
@@ -458,6 +492,7 @@ config APP_PIN_K_SLEEP
 
 config APP_PIN_CAN_SCK
 	int "MCP2518FD SPI SCK pin"
+	default 30 if APP_BOARD_L0DESTAR_V5_0P2
 	default 31 if APP_BOARD_L0DESTAR_V2_1
 	default 14 if APP_BOARD_L0DESTAR_V2_5_CAN
 	default 29 if APP_BOARD_L0DESTAR_V2_6_CAN
@@ -469,6 +504,7 @@ config APP_PIN_CAN_SCK
 
 config APP_PIN_CAN_SDI
 	int "MCP2518FD SPI SDI pin (nRF out -> MCP in)"
+	default 29 if APP_BOARD_L0DESTAR_V5_0P2
 	default 0  if APP_BOARD_L0DESTAR_V2_1
 	default 15 if APP_BOARD_L0DESTAR_V2_5_CAN
 	default 30 if APP_BOARD_L0DESTAR_V2_6_CAN
@@ -480,6 +516,7 @@ config APP_PIN_CAN_SDI
 
 config APP_PIN_CAN_SDO
 	int "MCP2518FD SPI SDO pin (MCP out -> nRF in)"
+	default 31 if APP_BOARD_L0DESTAR_V5_0P2
 	default 1  if APP_BOARD_L0DESTAR_V2_1
 	default 16 if APP_BOARD_L0DESTAR_V2_5_CAN
 	default 31 if APP_BOARD_L0DESTAR_V2_6_CAN
@@ -491,6 +528,7 @@ config APP_PIN_CAN_SDO
 
 config APP_PIN_CAN_CS
 	int "MCP2518FD SPI CS pin (10K pull-up on the switched CAN rail)"
+	default 28 if APP_BOARD_L0DESTAR_V5_0P2
 	default 2  if APP_BOARD_L0DESTAR_V2_1
 	default 17 if APP_BOARD_L0DESTAR_V2_5_CAN
 	default 0  if APP_BOARD_L0DESTAR_V2_6_CAN
@@ -502,6 +540,7 @@ config APP_PIN_CAN_CS
 
 config APP_PIN_CAN_INT
 	int "MCP2518FD INT pin (open-drain, 10K pull-up on the switched CAN rail)"
+	default 0  if APP_BOARD_L0DESTAR_V5_0P2
 	default 30 if APP_BOARD_L0DESTAR_V2_1
 	default 18 if APP_BOARD_L0DESTAR_V2_5_CAN
 	default 1  if APP_BOARD_L0DESTAR_V2_6_CAN
@@ -513,6 +552,7 @@ config APP_PIN_CAN_INT
 
 config APP_PIN_AUX_SW
 	int "Auxiliary power switch pin (v3.0: GPS_ENABLE; v4.0: GNSS_ENABLE)"
+	default 26 if APP_BOARD_L0DESTAR_V5_0P2
 	default 13 if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_1_MINI
 	default 24 if APP_BOARD_L0DESTAR_V2_5_CAN || APP_BOARD_L0DESTAR_V2_5_KLINE || \
 		      APP_BOARD_L0DESTAR_V2_5_MICRO || APP_BOARD_L0DESTAR_V2_6_CAN || \
@@ -532,6 +572,7 @@ config APP_PIN_OBD_EN
 
 config APP_PIN_CAN_EN
 	int "CAN rail enable pin (v3.1: PP3V3_CAN)"
+	default 27 if APP_BOARD_L0DESTAR_V5_0P2
 	default 10 if APP_BOARD_L0DESTAR_V4_0P2
 	default 23 if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
 	default 23 if APP_BOARD_L0DESTAR_V3_1 || APP_BOARD_L0DESTAR_V3_2
@@ -539,6 +580,7 @@ config APP_PIN_CAN_EN
 
 config APP_PIN_TWI_SDA
 	int "I2C SDA pin (INA228 + IMU shared bus)"
+	default 16 if APP_BOARD_L0DESTAR_V5_0P2
 	default 18 if APP_BOARD_L0DESTAR_V2_1
 	default 16 if APP_BOARD_L0DESTAR_V2_1_MINI
 	default 22 if APP_BOARD_L0DESTAR_V2_5_CAN || APP_BOARD_L0DESTAR_V2_5_MICRO
@@ -553,6 +595,7 @@ config APP_PIN_TWI_SDA
 
 config APP_PIN_TWI_SCL
 	int "I2C SCL pin (INA228 + IMU shared bus)"
+	default 17 if APP_BOARD_L0DESTAR_V5_0P2
 	default 17 if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_1_MINI
 	default 21 if APP_BOARD_L0DESTAR_V2_5_CAN || APP_BOARD_L0DESTAR_V2_5_MICRO
 	default 20 if APP_BOARD_L0DESTAR_V2_5_KLINE
@@ -580,6 +623,7 @@ config APP_PIN_INA_ALRT
 
 config APP_PIN_ACC_INT1
 	int "IMU INT1 pin (wake/impact interrupt)"
+	default 1  if APP_BOARD_L0DESTAR_V5_0P2
 	default 28 if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_5_KLINE || \
 		      APP_BOARD_L0DESTAR_V2_6_KLINE
 	default 19 if APP_BOARD_L0DESTAR_V2_1_MINI
@@ -595,6 +639,7 @@ config APP_PIN_ACC_INT1
 
 config APP_PIN_ACC_INT2
 	int "IMU INT2 pin (unused)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 29 if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_5_CAN || \
 		      APP_BOARD_L0DESTAR_V2_5_MICRO || APP_BOARD_L0DESTAR_V2_6_MICRO
 	default 18 if APP_BOARD_L0DESTAR_V2_1_MINI
@@ -609,6 +654,7 @@ config APP_PIN_ACC_INT2
 
 config APP_PIN_IGN_SENSE
 	int "Ignition sense pin (active low: low = ignition on)"
+	default 9  if APP_BOARD_L0DESTAR_V5_0P2
 	default 16 if APP_BOARD_L0DESTAR_V2_1
 	default 7  if APP_BOARD_L0DESTAR_V4_0P2
 	default 24 if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
@@ -623,6 +669,7 @@ config APP_PIN_IGN_SENSE
 
 config APP_PIN_LED1
 	int "Status LED 1 pin (-1 = use DT led0 alias)"
+	default 4  if APP_BOARD_L0DESTAR_V5_0P2
 	default 9  if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_1_MINI
 	default 26 if APP_BOARD_L0DESTAR_V2_5_CAN || APP_BOARD_L0DESTAR_V2_6_CAN
 	default 27 if APP_BOARD_L0DESTAR_V2_5_KLINE || APP_BOARD_L0DESTAR_V2_6_KLINE
@@ -636,6 +683,7 @@ config APP_PIN_LED1
 
 config APP_PIN_LED2
 	int "Status LED 2 pin (-1 = not fitted)"
+	default 3  if APP_BOARD_L0DESTAR_V5_0P2
 	default 8  if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_1_MINI
 	default 27 if APP_BOARD_L0DESTAR_V2_5_CAN || APP_BOARD_L0DESTAR_V2_6_CAN
 	default 29 if APP_BOARD_L0DESTAR_V2_5_KLINE || APP_BOARD_L0DESTAR_V2_6_KLINE
@@ -649,6 +697,7 @@ config APP_PIN_LED2
 
 config APP_PIN_LED3
 	int "Status LED 3 pin (-1 = not fitted)"
+	default 2  if APP_BOARD_L0DESTAR_V5_0P2
 	default 7  if APP_BOARD_L0DESTAR_V2_1 || APP_BOARD_L0DESTAR_V2_1_MINI
 	default 28 if APP_BOARD_L0DESTAR_V2_5_CAN || APP_BOARD_L0DESTAR_V2_6_CAN
 	default 30 if APP_BOARD_L0DESTAR_V2_5_KLINE || APP_BOARD_L0DESTAR_V2_6_KLINE
@@ -715,6 +764,7 @@ config APP_PIN_AIO6
 config APP_BOARD_HAS_L_SENSE
 	bool "K-wire L-line sense input fitted"
 	default n if APP_BOARD_L0DESTAR_V4_0P2
+	default n if APP_BOARD_L0DESTAR_V5_0P2
 	default y if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
 	default n
 	select NRFX_SAADC
@@ -745,6 +795,9 @@ config APP_L_SENSE_LOW_MV
 # low = PP12V_K present.  All four are always-on inputs.  The three dividers
 # are read with no internal pull (the divider defines both levels); the 12V
 # sense also gets the nRF pull-up, since its high level is only a pull-up.
+# v5.0p2 has the same four circuits and one on PP3V3_GNSS_BCKP, all read through
+# its I2C expander, so its APP_PIN_*_RAIL_ST stay -1 and are not used (the
+# expander's bit numbers are fixed wiring: src/io_exp_core.h).
 
 config APP_BOARD_HAS_RAIL_SENSE
 	bool "Switched-rail sense/fault detection inputs fitted"
@@ -753,6 +806,7 @@ config APP_BOARD_HAS_RAIL_SENSE
 
 config APP_PIN_GPS_RAIL_ST
 	int "PP3V3_GPS rail status pin (v4.0: PP3V3_GNSS; -1 = not fitted)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 5  if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4
 	default 14 if APP_BOARD_L0DESTAR_V3_1 || APP_BOARD_L0DESTAR_V3_2
 	default 14 if APP_BOARD_V4_0_FAMILY
@@ -760,6 +814,7 @@ config APP_PIN_GPS_RAIL_ST
 
 config APP_PIN_CAN_RAIL_ST
 	int "PP3V3_CAN rail status pin (-1 = not fitted)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 24 if APP_BOARD_L0DESTAR_V4_0P2
 	default 22 if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
 	default 22 if APP_BOARD_L0DESTAR_V3_1 || APP_BOARD_L0DESTAR_V3_2
@@ -767,6 +822,7 @@ config APP_PIN_CAN_RAIL_ST
 
 config APP_PIN_K3V3_RAIL_ST
 	int "PP3V3_K rail status pin (-1 = not fitted)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 2  if APP_BOARD_L0DESTAR_V4_0P2
 	default 0  if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
 	default 0  if APP_BOARD_L0DESTAR_V3_1 || APP_BOARD_L0DESTAR_V3_2
@@ -774,6 +830,7 @@ config APP_PIN_K3V3_RAIL_ST
 
 config APP_PIN_K12V_RAIL_ST
 	int "PP12V_K rail status pin (-1 = not fitted)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 1  if APP_BOARD_L0DESTAR_V4_0P2
 	default 31 if APP_BOARD_L0DESTAR_V3_3 || APP_BOARD_L0DESTAR_V3_4 || APP_BOARD_V4_0_FAMILY
 	default 31 if APP_BOARD_L0DESTAR_V3_1 || APP_BOARD_L0DESTAR_V3_2
@@ -814,18 +871,21 @@ config APP_BOARD_HAS_EXT_GNSS
 
 config APP_PIN_GNSS_TX
 	int "External GNSS UART TX pin (nRF TXD to the receiver's RXD)"
+	default 14 if APP_BOARD_L0DESTAR_V5_0P2
 	default 17 if APP_BOARD_L0DESTAR_V4_0P2
 	default 9 if APP_BOARD_V4_0_FAMILY
 	default -1
 
 config APP_PIN_GNSS_RX
 	int "External GNSS UART RX pin (nRF RXD from the receiver's TXD)"
+	default 15 if APP_BOARD_L0DESTAR_V5_0P2
 	default 18 if APP_BOARD_L0DESTAR_V4_0P2
 	default 8 if APP_BOARD_V4_0_FAMILY
 	default -1
 
 config APP_PIN_GNSS_TIMEPULSE
 	int "External GNSS TIMEPULSE (1PPS) pin (input; -1 = not wired)"
+	default -1 if APP_BOARD_L0DESTAR_V5_0P2
 	default 16 if APP_BOARD_L0DESTAR_V4_0P2
 	default 7 if APP_BOARD_V4_0_FAMILY
 	default -1
@@ -835,6 +895,7 @@ config APP_PIN_GNSS_TIMEPULSE
 
 config APP_PIN_GNSS_BCKP_EN
 	int "External GNSS backup supply (V_BCKP) switch pin (-1 = not fitted)"
+	default 13 if APP_BOARD_L0DESTAR_V5_0P2
 	default 13 if APP_BOARD_L0DESTAR_V4_0P2
 	default 5 if APP_BOARD_V4_0_FAMILY
 	default -1
@@ -843,16 +904,78 @@ config APP_PIN_GNSS_BCKP_EN
 	  pulldown and no sense line.  See APP_GNSS_BACKUP_SUPPLY.  The v4.0
 	  boards fabricated before L_SENSE moved to P0.13 have it on P0.13.
 
+# --- v5.0p2: I2C expander, backup power signal, low-side outputs --------------
+# The capabilities are not user settings (the code knows this one wiring), so
+# the pins below exist only on a board that has the part.
+
+config APP_BOARD_HAS_IO_EXPANDER
+	bool
+	default y if APP_BOARD_L0DESTAR_V5_0P2
+	help
+	  A TCA6408A at I2C address 0x20, on the bus of the INA and the
+	  accelerometer, carries the rail senses (src/io_exp.c).  Its unused
+	  P5-P7, and the sense of an interface that is not fitted, are made
+	  outputs so that no input floats.
+
+config APP_PIN_EXP_INT
+	int "Expander interrupt pin, EXP_INT (open drain, external pull-up; -1 = not wired)"
+	depends on APP_BOARD_HAS_IO_EXPANDER
+	default 19
+	help
+	  The expander holds it low, drawing ~330 uA through the 10K pull-up,
+	  from the moment an input changes until the input port is read.  It is
+	  not a wake source: the sleep waits look at it before each wait and
+	  every WATCHDOG_SLEEP_SLICE_S (20 s), and read the port if it is low.
+	  With -1 the port is read at each of those looks instead.
+
+config APP_BOARD_HAS_BACKUP_PWR
+	bool
+	default y if APP_BOARD_L0DESTAR_V5_0P2
+
+config APP_PIN_BACKUP_PWR
+	int "BACKUP_PWR pin (input, high = backup boost enabled; -1 = not read)"
+	depends on APP_BOARD_HAS_BACKUP_PWR && APP_BACKUP_SUPPLY
+	default 23
+	help
+	  The output of the comparator that watches the car supply and enables
+	  the backup boost: high below about 10.1 V, low again above about
+	  11.2 V.  A change wakes a sleeping unit (a level interrupt, no extra
+	  sleep current); the rail reading then decides what happened, as for
+	  the inline module (APP_BACKUP_MIN_MV, APP_BACKUP_MAX_MV).  With -1 a
+	  cut is found by the sleep loop's rail check.
+
+config APP_BOARD_HAS_EXTIO
+	bool
+	default y if APP_BOARD_L0DESTAR_V5_0P2
+
+config APP_PIN_EXTIO1
+	int "EXTIO1 low-side output gate pin (-1 = not used)"
+	depends on APP_BOARD_HAS_EXTIO
+	default 10
+	help
+	  High turns the MOSFET on, which pulls connector pin 1 (AIO1) to
+	  ground.  Off at boot; switched by the server (extio1, the xe1
+	  tunable).  An output that is on draws about 33 uA from 3.3 V through
+	  its 100K gate pull-down, asleep or awake.
+
+config APP_PIN_EXTIO2
+	int "EXTIO2 low-side output gate pin (-1 = not used)"
+	depends on APP_BOARD_HAS_EXTIO
+	default 24
+	help
+	  As APP_PIN_EXTIO1, for connector pin 5 (AIO2; extio2, xe2).
+
 # --- external SPI NOR flash ------------------------------------------------
 # A Macronix MX25R6435F (8 MiB) the backlog overflows into (APP_FLASH_BACKLOG,
 # src/extflash.c).  v4.0p2 carries it, as do the v4.1.x boards: on the CAN
-# controller's SCK/SDI/SDO with a chip select of its own.  The v4.0p2 profile
-# turns it on; on any other board a unit that has one names the pins in its
-# conf (a fabricated unit's difference from a profile is its overrides).
+# controller's SCK/SDI/SDO with a chip select of its own.  v5.0p2 carries it on
+# four pins of its own.  The v4.0p2 and v5.0p2 profiles turn it on; on any other
+# board a unit that has one names the pins in its conf (a fabricated unit's
+# difference from a profile is its overrides).
 
 config APP_BOARD_HAS_EXT_FLASH
 	bool "External SPI NOR flash fitted (MX25R6435F)"
-	default y if APP_BOARD_L0DESTAR_V4_0P2
+	default y if APP_BOARD_L0DESTAR_V4_0P2 || APP_BOARD_L0DESTAR_V5_0P2
 	default n
 	help
 	  An MX25R6435F on PP3V3 (it must stay powered whenever the nRF9151 is)
@@ -873,21 +996,25 @@ config APP_BOARD_HAS_EXT_FLASH
 
 config APP_PIN_FLASH_SCK
 	int "External flash SPI clock pin (-1 = not fitted)"
+	default 21 if APP_BOARD_L0DESTAR_V5_0P2
 	default 21 if APP_BOARD_L0DESTAR_V4_0P2
 	default -1
 
 config APP_PIN_FLASH_SDI
 	int "External flash SPI data-in pin (nRF to flash; -1 = not fitted)"
+	default 20 if APP_BOARD_L0DESTAR_V5_0P2
 	default 20 if APP_BOARD_L0DESTAR_V4_0P2
 	default -1
 
 config APP_PIN_FLASH_SDO
 	int "External flash SPI data-out pin (flash to nRF; -1 = not fitted)"
+	default 22 if APP_BOARD_L0DESTAR_V5_0P2
 	default 22 if APP_BOARD_L0DESTAR_V4_0P2
 	default -1
 
 config APP_PIN_FLASH_CS
 	int "External flash chip select pin (-1 = not fitted)"
+	default 18 if APP_BOARD_L0DESTAR_V5_0P2
 	default 26 if APP_BOARD_L0DESTAR_V4_0P2
 	default -1
 	help

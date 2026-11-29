@@ -586,6 +586,10 @@ TUNABLES = [
     ('xsm', 'smart_power_max_defer_s', 0, 86400),
     # -140..-90 dBm, or 0 for off; -89..-1 is accepted and also reads as off.
     ('xlh', 'log_hold_rsrp_dbm', -140, 0),
+    # The low-side outputs of a v5.0p2 board, 1 = on.  NULL is off, which is
+    # also how the unit boots; other boards ignore them.
+    ('xe1', 'extio1', 0, 1),
+    ('xe2', 'extio2', 0, 1),
 ]
 TUNABLE_COLUMNS = [column for _, column, _, _ in TUNABLES]
 # Text tunables, which have no numeric range.

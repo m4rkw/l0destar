@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.142
+
+Intelligent power saving is now on by default.
+
+- `CONFIG_APP_SMART_POWER` defaults to y; `xsp:0` still turns it off per device.
+
+### v5.0p2 board support
+A profile for the v5.0p2 carrier board and its new hardware.
+- `CONFIG_APP_BOARD_L0DESTAR_V5_0P2` (board id `v5.0p2`): `APP_BACKUP_SUPPLY` and the SPI flash on by default; in `board_test.sh`.
+- Rail senses read from the TCA6408A expander (`APP_BOARD_HAS_IO_EXPANDER`), including the new GNSS backup supply sense; alert `RAIL:PP3V3_GNSS_BCKP fail`, and a hardware-fault alert if the expander does not answer. `APP_PIN_EXP_INT` (19) is released before and during sleep.
+- A change on `BACKUP_PWR` (`APP_PIN_BACKUP_PWR`, 23) wakes a parked unit to report a power cut or its return; a key-on is no longer held 1.5 s there.
+- Two low-side outputs (`APP_PIN_EXTIO1` 10, `APP_PIN_EXTIO2` 24), off by default, set by the server with `extio1` / `extio2` (`xe1`, `xe2`); needs migration `2026-11-28_extio.sql`.
+- Board test: backup supply sense, backup switchover and output tests.
+- Status: host tests and build only; not run on hardware.
+
 ## 0.4.140
 
 ### Shorter PSM active time

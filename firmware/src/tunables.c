@@ -6,6 +6,9 @@
 
 #include "tunables.h"
 #include "tunables_core.h"
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+#include "extio.h"
+#endif
 
 LOG_MODULE_REGISTER(tun, CONFIG_APP_LOG_LEVEL);
 
@@ -53,6 +56,13 @@ LOG_MODULE_REGISTER(tun, CONFIG_APP_LOG_LEVEL);
 #define BUILT_LH_RSRP 0
 #endif
 
+/* The outputs have no build-time option: off where there are any. */
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+#define BUILT_EXTIO 0
+#else
+#define BUILT_EXTIO TUN_NOT_FITTED
+#endif
+
 static const int32_t s_built[TUN_N_INT] = {
 	[TUN_XTT] = CONFIG_APP_TOW_TILT_DEG,
 	[TUN_XPI] = CONFIG_APP_PARKED_IMPACT_MG,
@@ -80,6 +90,8 @@ static const int32_t s_built[TUN_N_INT] = {
 	[TUN_XSD] = CONFIG_APP_SMART_POWER_BATTERY_DROP_MV,
 	[TUN_XSM] = CONFIG_APP_SMART_POWER_MAX_DEFER_S,
 	[TUN_XLH] = BUILT_LH_RSRP,
+	[TUN_XE1] = BUILT_EXTIO,
+	[TUN_XE2] = BUILT_EXTIO,
 };
 
 static struct tun_table s_t;		/* empty: everything at its built value */
@@ -137,7 +149,7 @@ void tun_apply(const char *list)
 	for (int k = 0; k < TUN_N_INT; k++) {
 		int now = get(k);
 
-		if (now != before[k]) {
+		if (s_built[k] != TUN_NOT_FITTED && now != before[k]) {
 			LOG_INF("tu: %s %d -> %d", tun_limits[k].code, before[k], now);
 		}
 	}
@@ -147,6 +159,11 @@ void tun_apply(const char *list)
 	if (strcmp(op_before, op_get(&s_t)) != 0) {
 		LOG_INF("tu: xop \"%s\" -> \"%s\"", op_before, op_get(&s_t));
 	}
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+	/* Every time, not only on a change: it is what the reply says. */
+	extio_set(1, get(TUN_XE1) == 1);
+	extio_set(2, get(TUN_XE2) == 1);
+#endif
 }
 
 int  tun_tow_tilt_deg(void)          { return get(TUN_XTT); }

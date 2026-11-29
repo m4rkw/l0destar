@@ -302,8 +302,8 @@ The text is `key=value` pairs, spaces between. The server keeps the newest per
 device and name in `device_report`, and `GET /api/1.0/devices` returns them as
 `reports` (`{name: {text, at}}`). `selftest` is deliberately light: it reads
 the battery, accelerometer, modem, GNSS receiver (no fix awaited), GNSS rail
-and, where fitted, the backlog flash, and raises an alert for anything that
-fails. `logdump` sends the captured WARN/ERR lines at once as `L,` lines.
+and, where fitted, the backlog flash and the v5.0p2 GPIO expander
+(`expander=`), and raises an alert for anything that fails. `logdump` sends the captured WARN/ERR lines at once as `L,` lines.
 
 `sleep=<s>` (10-86400) sets the next timed wait once, then the normal
 interval resumes.
@@ -454,7 +454,9 @@ has dropped this far since the last report; 0 = off; default 40), `xsm`
 smart_power_max_defer_s (0..86400, longest between parked reports, s; default
 86400), `xlh` log_hold_rsrp_dbm (-140..-90: at or below this
 RSRP captured warnings wait for a better signal and `L,` records carry only
-errors; 0 = off, as is -89..-1); or `tu=-` when
+errors; 0 = off, as is -89..-1), `xe1` extio1 and `xe2` extio2 (0/1: the
+v5.0p2 board's low-side outputs EXTIO1 and EXTIO2, on while 1; a unit without
+them ignores both, and one with them turns an unlisted output off); or `tu=-` when
 every column is NULL. A NULL column is no override: the unit keeps its built
 value, so the unit makes its overrides exactly the listed pairs and anything
 not listed goes back to the built value. Values are integers except `xoa`, a

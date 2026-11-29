@@ -61,6 +61,8 @@ the unit in every reply as tu=.
     smart_power_battery_mv=11000-13000   smart_power_battery_drop_mv=0-1000 (0 = off)
     smart_power_max_defer_s=0-86400
     log_hold_rsrp_dbm=-140..-90 (0 = off)
+    extio1=0|1                     extio2=0|1   (v5.0p2 low-side outputs; unset
+                                   = off)
     obd_alerts=<rule>[|<rule>...]  e.g. obd_alerts='coolant>=95|rpm>6500'
                                    (| for the comma, which separates commands)
 

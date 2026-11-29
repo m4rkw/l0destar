@@ -47,6 +47,8 @@ enum tun_key {
 	TUN_XSD,	/* ... send on a battery drop of this, mV (0 = off) */
 	TUN_XSM,	/* ... longest between parked reports, s */
 	TUN_XLH,	/* log lines held at or below this RSRP, dBm (0 = off) */
+	TUN_XE1,	/* low-side output EXTIO1 on (v5.0p2) */
+	TUN_XE2,	/* low-side output EXTIO2 on (v5.0p2) */
 	TUN_N_INT
 };
 
@@ -87,7 +89,13 @@ static const struct {
 	/* xlh: -140..-90 dBm, or 0 for off; -89..-1 is read as off
 	 * (log_hold.h). */
 	[TUN_XLH] = {"xlh", -140, 0},
+	[TUN_XE1] = {"xe1", 0, 1},
+	[TUN_XE2] = {"xe2", 0, 1},
 };
+
+/* The built value of a key for hardware this build does not have: left out of
+ * the tb= text, so the server shows no value for it. */
+#define TUN_NOT_FITTED INT32_MIN
 
 /* The poweroff level may be at most this far under the warning level. */
 #define TUN_BATTERY_GAP_MV 100
@@ -222,12 +230,13 @@ static inline int32_t tun_table_get(const struct tun_table *t, enum tun_key k,
 }
 
 /* The built values as the "tb=" record field, in the tu= grammar: all
- * twenty-six integer keys plus xoa (commas sent as '|', "xoa:" when empty) and xop (the
+ * twenty-eight integer keys (less any this board does not have, built as
+ * TUN_NOT_FITTED) plus xoa (commas sent as '|', "xoa:" when empty) and xop (the
  * PID selection, "xop:" when empty), ';'-separated in the order xtt xpi xii
  * xap xab xoa xop xis xbw xbp xds xdi xim xia xic xdd xns xrp xlw xwr xws xwm xsp
- * xsr xsb xsd xsm xlh.
+ * xsr xsb xsd xsm xlh xe1 xe2.
  * Worst case with every integer in its limits, a 120-char xoa and a 24-char
- * xop is 368 bytes
+ * xop is 380 bytes
  * plus the NUL; TUN_BUILT_BUF leaves room for a few out-of-range Kconfig
  * values.  Returns the length, or -1 (out[0] = '\0') if it does not fit or the
  * xoa / xop is longer than TUN_OA_MAX / TUN_OP_MAX. */
@@ -255,6 +264,9 @@ static inline int tun_format_built(char *out, size_t cap, const int32_t built[TU
 		char rev[12];
 		size_t r = 0;
 
+		if (v == TUN_NOT_FITTED) {
+			continue;
+		}
 		do {
 			rev[r++] = (char)('0' + u % 10);
 			u /= 10;

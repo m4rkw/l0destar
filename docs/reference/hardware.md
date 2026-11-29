@@ -3,7 +3,8 @@
 Everything that can be configured on the hardware side of a l0destar board - which firmware board
 definition to build, the interface pads, the optional parts, the connectors and the antenna -
 together with the board's key figures. It describes v3.4, with notes for earlier boards and for
-[v4.0](#v40-external-gnss-receiver).
+[v4.0](#v40-external-gnss-receiver) and
+[v5.0p2](#v50p2-battery-backup-and-gpio-expander).
 
 Measured figures are the author's unverified bench observations. v3.4 itself has not been built
 yet, and nor has v4.0.
@@ -18,6 +19,7 @@ different Connect Kit pins and switches its power rails differently. Select the 
 |---|---|---|---|---|
 | v4.0 | Designed, not yet built or tested | `CONFIG_APP_BOARD_L0DESTAR_V4_0=y` | `CONFIG_APP_OBD_MODE=0`, `1`, `2` or `3` | `v4.0`, `v4.0+can`, `v4.0+kline`, `v4.0+can+kline` |
 | v4.0p1 | First prototype of v4.0, built | `CONFIG_APP_BOARD_L0DESTAR_V4_0P1=y` | `CONFIG_APP_OBD_MODE=0`, `1`, `2` or `3` | `v4.0p1`, `v4.0p1+can`, `v4.0p1+kline`, `v4.0p1+can+kline` |
+| v5.0p2 | Designed; firmware builds, not run on hardware | `CONFIG_APP_BOARD_L0DESTAR_V5_0P2=y` | `CONFIG_APP_OBD_MODE=0`, `1`, `2` or `3` | `v5.0p2`, `v5.0p2+can`, `v5.0p2+kline`, `v5.0p2+can+kline` |
 | v3.4 | Designed, not yet built or tested | `CONFIG_APP_BOARD_L0DESTAR_V3_4=y` | `CONFIG_APP_OBD_MODE=0`, `1` or `2` | `v3.4`, `v3.4+can`, `v3.4+kline` |
 | v3.3 | Built and bench tested | `CONFIG_APP_BOARD_L0DESTAR_V3_3=y` | `CONFIG_APP_OBD_MODE=0`, `1` or `2` | `v3.3`, `v3.3+can`, `v3.3+kline` |
 
@@ -36,7 +38,7 @@ which rails to switch and which drivers to start:
 | `0` | None (the default) | none | - |
 | `1` | CAN | S5R1 and S5R3 | 3.3V CAN rail |
 | `2` | K-wire | S5R2 and S5R4 | 3.3V K and 12V K rails |
-| `3` | CAN and K-wire (v4.0 only) | none: separate connector pins | 3.3V CAN, 3.3V K and 12V K rails |
+| `3` | CAN and K-wire (v4.0 and v5.0p2) | none: separate connector pins | 3.3V CAN, 3.3V K and 12V K rails |
 
 ## v4.0: external GNSS receiver
 
@@ -103,6 +105,53 @@ switched rail (S16TP1). After every power-up the receiver speaks UART at 38400 b
 the firmware finds, moves to 115200 and switches to UBX. If the receiver is heard but takes none of
 the commands, as when the nRF's TX does not reach its RXD pin, the firmware reads that NMEA instead
 and raises an alert (`CONFIG_APP_GNSS_EXT_NMEA_FALLBACK`).
+
+## v5.0p2: battery backup and GPIO expander
+
+This section is taken from the KiCad PCB of 2026-11-23, which is electrically the same as
+`hardware/l0destar_v5.0p1`. Nothing here has been run on hardware. The receiver, the CAN and
+K-wire circuits and the SPI flash are v4.0p2's; there is no L wire, and the receiver's TIMEPULSE
+is not connected. The flash has an SPI bus of its own.
+
+| nRF9151 pin | Nets, in pin order |
+|---|---|
+| P0.0 - P0.7 | `CAN_INT`, `ACCELL_INT1`, `LED3`, `LED2`, `LED1`, `K_TX`, `K_RX`, `K_ENABLE` |
+| P0.9, P0.10 | `IGN_SENSE`, `EXTIO1` |
+| P0.13 - P0.20 | `GNSS_BCKP_EN`, `GNSS_TX`, `GNSS_RX`, `I2C_SDA`, `I2C_SCL`, `FLASH_CS`, `EXP_INT`, `FLASH_SDI` |
+| P0.21 - P0.24 | `FLASH_SCK`, `FLASH_SDO`, `BACKUP_PWR`, `EXTIO2` |
+| P0.26 - P0.31 | `GNSS_ENABLE`, `CAN_ENABLE`, `CAN_CS`, `CAN_SDI`, `CAN_SCK`, `CAN_SDO` |
+
+P0.8 is not connected. The vehicle connector S1J1 is an 8-way: 1 AIO1, 2 ground, 3 K line,
+4 CAN high, 5 AIO2, 6 12V permanent live, 7 12V ignition, 8 CAN low.
+
+- **Battery backup.** A CR123A cell and a 9.6V boost take over below about 10V on the car supply,
+  through a silicon diode, so the tracker sees about 9V. A comparator on the cell (TLV3012) enables
+  the boost once the car supply (pin 6) is under about 10.1V, and releases it above about 11.2V;
+  both figures are worked out from the resistors. Its output also reaches the nRF9151 as
+  `BACKUP_PWR`, high while the boost is enabled and low with no cell. The profile turns
+  `CONFIG_APP_BACKUP_SUPPLY` on. A change of `BACKUP_PWR` wakes a sleeping tracker, which reads the
+  rail to see what happened: a cut is reported once the rail has settled between
+  `CONFIG_APP_BACKUP_MIN_MV` and `CONFIG_APP_BACKUP_MAX_MV` for 2 s, and the car supply once it is
+  back above that. The rail reading, not the signal, decides: the high level is the cell's own
+  voltage, which sags as the cell runs down. The rail is still checked on every sleep pass.
+- **Rail senses.** A TCA6408A I2C expander (address 0x20, on the INA and accelerometer bus) reads
+  them: P0 `PP3V3_CAN_ST`, P1 `PP3V3_K_ST`, P2 `PP12V_K_ST` (low while the rail is up), P3
+  `PP3V3_GNSS_ST` and P4 `PP3V3_GNSS_BCKP_ST`, the receiver's backup supply, which earlier boards
+  did not sense. They work as on v4.0 (rail verification, `RAIL:` alerts, the self-test and the
+  board test). P5-P7 are not connected and are driven low; the senses of an interface that is not
+  fitted are driven to their rail-off level. An expander that does not answer raises an alert, and
+  the rails then go unchecked. `EXP_INT` is open drain with a 10K pull-up and draws about 330 uA
+  from the moment an input changes until the port is read, so the sleep waits read the port before
+  each wait and every 20 s while one lasts.
+- **Outputs.** `EXTIO1` (P0.10, connector pin 1) and `EXTIO2` (P0.24, pin 5) each drive a 2N7002
+  that pulls its connector pin to ground, with a 33V TVS across it. They are off at boot and after
+  any reset, and the server switches them: see
+  [Low-side outputs](device-settings.md#low-side-outputs-v50p2). There is no current limit and
+  the TVS is the only clamp: keep the load within the 2N7002's rating, and put a flyback diode
+  across an inductive load such as a relay coil.
+- **K-wire.** The TJA1027T's SLP_N has no GPIO: S10R6 (100K) pulls it up to `PP3V3_K`. The data
+  sheet's minimum internal pull-down is also 100K, which would leave 1.65V against a 2V minimum
+  high level, so fit a lower value (47K or less) for the transceiver to be sure to wake.
 
 ## Interface selection pads
 
