@@ -20,6 +20,7 @@ static const struct bb_i2c ina_bus = {
 #define INA228_ADC_SHUT 0x0920
 
 static bool s_ok;
+static bool s_converting;   /* ADC in continuous mode (hw_power_wake) */
 
 int hw_power_init(void)
 {
@@ -68,6 +69,7 @@ int hw_power_init(void)
 	k_msleep(10);
 
 	s_ok = true;
+	s_converting = true;
 	float v = battery_read_voltage();
 	LOG_INF("INA228 ready — VBUS=%.3f V", (double)v);
 	return 0;
@@ -133,6 +135,15 @@ float battery_read_voltage(void)
 	float sum = 0.0f, lo = 0.0f, hi = 0.0f;
 	int   n = 0;
 
+	/* A shut-down INA is started for just this read and shut down again,
+	 * so a parked wake pays ~25 ms of conversions, not the whole report. */
+	bool was_shut = !s_converting;
+
+	if (was_shut) {
+		bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_CONT);
+		k_msleep(3);    /* past the first conversion after the start */
+	}
+
 	for (int i = 0; i < BATTERY_SAMPLES; i++) {
 		if (i > 0) {
 			k_msleep(BATTERY_SAMPLE_GAP_MS);
@@ -149,6 +160,9 @@ float battery_read_voltage(void)
 		if (n == 0 || v > hi) hi = v;
 		sum += v;
 		n++;
+	}
+	if (was_shut) {
+		bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_SHUT);
 	}
 	if (n == 0) {
 		return -1.0f;
@@ -184,7 +198,9 @@ float battery_poll_voltage(void)
 	k_msleep(3);    /* past the first bus conversion (~1.05 ms), so not the
 			 * value left over from before the shutdown */
 	ok = bb_read_regs(&ina_bus, INA228_ADDR, 0x05, buf, 3);
-	bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_SHUT);
+	if (!s_converting) {
+		bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_SHUT);
+	}
 	if (!ok) {
 		return -1.0f;
 	}
@@ -198,12 +214,14 @@ void hw_power_shutdown(void)
 {
 	if (!s_ok) return;
 	bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_SHUT);
+	s_converting = false;
 }
 
 void hw_power_wake(void)
 {
 	if (!s_ok) return;
 	bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_CONT);
+	s_converting = true;
 	k_msleep(2);
 }
 

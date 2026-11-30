@@ -20,7 +20,7 @@ HARNESS = r"""
 #define ACC_ADDR 0x6A
 #define FIFO_SAMPLE_MS 38
 static int s_fifo_sample_ms = -1;
-static bool s_ok = true, s_fifo_awake = true;
+static bool s_ok = true, s_fifo_awake = true, s_gyro_on = true;
 static float s_mg_per_lsb;
 static int acc_bus;
 static bool bb_write_reg(const int *b, int a, int reg, int v)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.144
+
+### Parked wakes: less left running
+Small savings on every timed report; drives and key-on wakes are unchanged.
+- INA228 runs only for its reads (~25 ms each) instead of the whole report (~0.6 mA).
+- Console UART is TX-only (`console_tx_only.overlay`, applied by `build.sh` except for board test, `PROV=1` and `LTE_TEST=1`): no receiver running while awake.
+- Console suspended before the ~0.5 s accelerometer re-arm, not after it.
+- Gyro auto-zero skipped while the gyro is powered down; it was learning a bias from a stale sample.
+- Status: builds and host tests pass; not run on hardware, savings not measured.
+
 ## 0.4.143
 
 ### Installation mode replaced: changing a unit's carrier board

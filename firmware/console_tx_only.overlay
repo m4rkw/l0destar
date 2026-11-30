@@ -1,0 +1,9 @@
+/*
+ * The tracker only writes to its console, but a UARTE with reception enabled
+ * starts RX on every console_resume() and keeps it running (~0.6-0.9 mA)
+ * for the whole wake.  build.sh applies this to every build except the
+ * board test, provisioning (AT host) and LTE test, which read the console.
+ */
+&uart0 {
+	disable-rx;
+};

@@ -194,6 +194,12 @@ fi
 if [[ "${LTE_TEST:-}" == "1" && -f "$APP_DIR/lte_power_test.conf" ]]; then
 	CONF_OVERLAYS+=("lte_power_test.conf")
 fi
+# Console receiver off unless this build reads the console (board test,
+# provisioning's AT host, LTE test): see console_tx_only.overlay.
+if [[ "${PROV:-}" != 1 && "${LTE_TEST:-}" != 1 ]] \
+	&& ! grep -qs '^CONFIG_APP_BOARD_TEST=y' "$APP_DIR/$LOCAL_CONF"; then
+	DTC_OVERLAYS+=("console_tx_only.overlay")
+fi
 # Optional bench-only devicetree overlay (gitignored), applied last so it wins.
 if [[ -f "$APP_DIR/local.overlay" ]]; then
 	DTC_OVERLAYS+=("local.overlay")

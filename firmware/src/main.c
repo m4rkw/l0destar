@@ -2282,8 +2282,8 @@ static void do_sleep(void)
             backup_wake = false;
             restore_wake = false;
             report_owed_set(&resend_owed, false);
-            LOG_INF("sleep: INA228 wake for voltage read");
-            hw_power_wake();
+            /* The INA stays shut down: each read below and the record's
+             * own in data.c start it for their ~25 ms of conversions. */
             float v = battery_read_voltage();
             battery_v = v;
 
@@ -2621,7 +2621,10 @@ pass_end:
             modem_power_off();
         }
 
-        /* re-read baseline and re-arm accel interrupt before next sleep cycle */
+        /* re-read baseline and re-arm accel interrupt before next sleep cycle.
+         * The re-arm sleeps ~0.5 s and logs nothing that works: the console
+         * goes down first rather than at the wait. */
+        console_suspend();
         accel_read_baseline();
         accel_irq_enable();
 

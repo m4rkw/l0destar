@@ -17,6 +17,7 @@ static const struct bb_i2c acc_bus = {
 };
 
 static bool s_ok;
+static bool s_gyro_on;    /* CTRL2_G at 104 Hz, not power-down */
 
 #define ACC_ADDR       0x6A
 #define ACC_WHOAMI     0x0F
@@ -106,6 +107,7 @@ int hw_accel_init(void)
 		LOG_ERR("ACC CTRL2_G NACK");
 		return -EIO;
 	}
+	s_gyro_on = true;
 	k_msleep(80);   /* gyro turn-on time ~70 ms */
 
 	s_ok = true;
@@ -174,7 +176,9 @@ int accel_read_gyro(int *gx, int *gy, int *gz)
  * speed during motion can't corrupt the bias. */
 int accel_gyro_autozero(void)
 {
-	if (!s_ok) return -1;
+	/* Parked, the gyro is powered down: its registers hold an old sample,
+	 * and learning a bias from them costs ~80 ms for a wrong zero. */
+	if (!s_ok || !s_gyro_on) return -1;
 
 	int32_t sx = 0, sy = 0, sz = 0;
 	int n = 0;
@@ -320,6 +324,7 @@ int accel_enable_wake_int(void)
 
 	/* Gyro off for sleep (it draws ~0.6 mA and wake-up only needs accel) */
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL2_G, 0x00);
+	s_gyro_on = false;
 
 	/* XL_HM_MODE=1: without this the accel stays in high-performance mode
 	 * (~170 µA) at every ODR; true low-power at 52 Hz is ~25 µA */
@@ -461,6 +466,7 @@ int accel_disable_wake_int(void)
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL1_XL, 0x6C);
 	s_mg_per_lsb = 0.244f;
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL2_G, 0x40);
+	s_gyro_on = true;
 
 	LOG_INF("ACC wake-up interrupt disabled");
 	return 0;
@@ -481,6 +487,7 @@ int accel_power_down(void)
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_FIFO_CTRL3, 0x00);
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL1_XL, 0x00);
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL2_G, 0x00);
+	s_gyro_on = false;
 	s_fifo_awake = false;
 	return 0;
 }
@@ -498,6 +505,7 @@ int accel_crash_low_power(void)
 
 	s_fifo_awake = false;
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL2_G, 0x00);
+	s_gyro_on = false;
 	bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL6_C, 0x10);
 	/* FS_XL = 11: +-8 g */
 	if (!bb_write_reg(&acc_bus, ACC_ADDR, ACC_CTRL1_XL, (odr << 4) | 0x0C))
