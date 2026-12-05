@@ -14,6 +14,7 @@
 #include "backup_log.h"
 #include "cmd_merge.h"
 #include "hw_domain.h"
+#include "hw_ident_core.h"
 #include "imu_gate.h"
 #include "install.h"
 #include "record_delta.h"
@@ -35,6 +36,7 @@ char  data_current[DATA_LIMIT];
 int   data_index;
 bool  send_int_to_server;
 bool  force_record;
+bool  record_no_position;
 bool  last_record_stale;
 int   collect_fix_wait_ms;
 bool  stream_keeps_records;
@@ -339,6 +341,7 @@ static int read_vbat_lean(int *mv)
  * text last sent.  The last field was the track mode, which is gone; it stays so
  * the server reads the same four fields from every unit. */
 static char s_ap_sent[40];
+static char s_hw_sent[HWI_MAX + 1];   /* the hw= last put in a record */
 
 static void ap_string(char *ap, size_t size)
 {
@@ -398,6 +401,25 @@ static void append_sync_fields(void)
                      g_settings.loop_interval,
                      (int)g_settings.movement_alarm);
         if (n > 0) data_index += n;
+    }
+
+    /* The chips on the board (hw_ident.c): with fw= and bd=, and again on any
+     * record after the string has changed, which it does when a part's
+     * answer comes in late (the GNSS receiver's version reply, the flash
+     * behind a CAN rail that was down at boot).  Ahead of tb=, whose size
+     * check counts it. */
+    {
+        char hw[HWI_MAX + 1];
+
+        if (hw_ident_string(hw, sizeof(hw)) > 0 &&
+            (s_fw_pending || send_int_to_server || strcmp(hw, s_hw_sent) != 0)) {
+            n = snprintf(&data_current[data_index],
+                         DATA_LIMIT - data_index - 1, ",hw=%s", hw);
+            if (n > 0 && n < DATA_LIMIT - data_index - 1) {
+                data_index += n;
+                strcpy(s_hw_sent, hw);
+            }
+        }
     }
 
     /* Firmware version.  send_int_to_server is only ever set by a settings
@@ -735,8 +757,16 @@ int collect_data(int ignitionState)
     bool stale = false;
     /* This record's own fix, kept apart from g_gnss: see gap_end(). */
     struct gnss_fix fix = {0};
+    /* Where the position fields of a record with no fix come from.  g_gnss
+     * unless it has none (a unit that has not had a fix since boot), then the
+     * position kept across resets, then 0,0.  Never copied into g_gnss: it is
+     * not a fix. */
+    struct gnss_fix kept = {0};
+    const struct gnss_fix *pos = &g_gnss;
 
-    if (use_cached_gps) {
+    if (record_no_position) {
+        /* No fix awaited: built below from the last position, if any. */
+    } else if (use_cached_gps) {
         have_fix = g_gnss.valid;
     } else {
         /* A record that has to go out (an ignition change) is about the
@@ -773,20 +803,33 @@ int collect_data(int ignitionState)
          * it from the last known position instead.  At ignition-off that is
          * where the vehicle actually is, and cl=1 tells the server the
          * position is not a fresh fix. */
-        if (!force_record) {
+        if (!force_record && !record_no_position) {
             LOG_WRN("no GPS fix");
             return 0;
         }
-        /* Needs a last known position to fall back to.  With none — a unit
-         * that has not had a fix since boot — the CSV would carry empty
-         * lat/lon straight into the server's `log` row, which is worse than
-         * the missing record.  Rare in practice: this path follows a drive. */
+        /* Needs a position to fall back to, or the CSV would carry empty
+         * lat/lon into the server's `log` row, which is worse than the
+         * missing record.  A unit that has not had a fix since boot has the
+         * one kept across resets; with none of those either, only a record
+         * that is about the unit (record_no_position) goes, at 0,0. */
         if (g_gnss.lat_str[0] == '\0' || g_gnss.lon_str[0] == '\0') {
-            LOG_WRN("no GPS fix and no last known position — record dropped");
-            return 0;
+            if (lastpos_get(&kept)) {
+                pos = &kept;
+            } else if (record_no_position) {
+                /* A brand-new unit: the 0,0 the server already stores for a
+                 * no-fix row, never empty fields. */
+                strcpy(kept.lat_str, "0.000000");
+                strcpy(kept.lon_str, "0.000000");
+                pos = &kept;
+            } else {
+                LOG_WRN("no GPS fix and no last known position — record dropped");
+                return 0;
+            }
         }
         stale = true;
-        LOG_INF("no GPS fix — reporting from last known position");
+        if (!record_no_position) {
+            LOG_INF("no GPS fix — reporting from last known position");
+        }
     }
     last_record_stale = stale;
 
@@ -797,7 +840,7 @@ int collect_data(int ignitionState)
      * well.  With the key off nothing more is coming, so it runs to now. */
     bool dr_pos = false;
 
-    if (use_cached_gps || stale) {
+    if ((use_cached_gps || stale) && g_gnss.lat_str[0] != '\0') {
         double lat, lon;
         float dist;
 
@@ -824,6 +867,7 @@ int collect_data(int ignitionState)
 
         g_gnss = fix;
         irq_unlock(key);
+        lastpos_settle();   /* RAM only: the record's own fix is the last one */
     }
 
     if (data_index > 0 && data_index < DATA_LIMIT - 1) {
@@ -874,10 +918,10 @@ int collect_data(int ignitionState)
     }
     n = snprintf(&data_current[data_index], remaining,
         "%s,%s,%s,%.2f,%.2f,%.2f,%ld,%ld,%.2f,%d,%lld,%d",
-        ts, g_gnss.lat_str, g_gnss.lon_str,
-        (double)speed, (double)g_gnss.altitude_m,
-        (double)g_gnss.heading_deg,
-        g_gnss.hdop_x10, sats,
+        ts, pos->lat_str, pos->lon_str,
+        (double)speed, (double)pos->altitude_m,
+        (double)pos->heading_deg,
+        pos->hdop_x10, sats,
         (double)v,
         (ignitionState == 0) ? 1 : 0,
         k_uptime_get() / 1000,

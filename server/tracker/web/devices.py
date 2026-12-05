@@ -12,7 +12,7 @@ import json
 
 from flask import request
 
-from .. import config, db, firmware, install, interval_schedule, obd
+from .. import config, db, device_events, firmware, install, interval_schedule, obd
 from ..telemetry import (COMMAND_MAX_AGE_HOURS, TUNABLE_COLUMNS,
                          tunables_built, tunables_effective)
 
@@ -123,9 +123,56 @@ def gsm_epoch(row):
     return (stamp - _EPOCH).total_seconds()
 
 
+# A boot check-in sent before any fix, with no saved position, carries
+# exactly 0,0 (cell_location 1).  Exactly 0,0 is never a real position for
+# this fleet, so the test is on the coordinates alone.
+NO_POSITION_SQL = '(`latitude` = 0 AND `longitude` = 0)'
+
+# What describes where the vehicle is, as opposed to the rest of the record
+# (battery, ignition, uptime, ...), which a no-position row still carries.
+POSITION_COLUMNS = ('latitude', 'longitude', 'altitude', 'heading', 'hdop',
+                    'satellites', 'cell_location')
+
+
+def has_no_position(row):
+    """True for a row whose coordinates are exactly 0,0 (a boot check-in)."""
+    try:
+        return (row.get('latitude') is not None and row.get('longitude') is not None
+                and float(row['latitude']) == 0.0 and float(row['longitude']) == 0.0)
+    except (TypeError, ValueError):
+        return False
+
+
+def with_position(row, device, database=None):
+    """``row`` with a real position: the row itself, or when it has none, a
+    copy whose position fields come from the device's newest positioned row.
+
+    Everything else on the row (times, battery, ignition, uptime) stays the
+    newest record's, so the device still shows as live.  With no positioned
+    row at all, ``row`` is returned unchanged.
+    """
+    if not row or not has_no_position(row):
+        return row
+    database = database or db.web
+    donor = database.one(
+        'SELECT `latitude`, `longitude`, `altitude`, `heading`, `hdop`, '
+        '`satellites`, `cell_location` FROM `log` '
+        'WHERE `device_id` = %s AND `latitude` IS NOT NULL AND `longitude` IS NOT NULL '
+        'AND NOT ' + NO_POSITION_SQL + ' '
+        'ORDER BY `gsm_timestamp` DESC, `id` DESC LIMIT 1',
+        (device['id'],),
+    )
+    if not donor:
+        return row
+    merged = dict(row)
+    merged.update({column: donor[column] for column in POSITION_COLUMNS})
+    return merged
+
+
 def latest_log(device, database=None):
     """The device's most recent record: the newest by when the device built
-    it, not by arrival.
+    it, not by arrival.  Its position fields are those of the newest row that
+    has one when it has none itself (with_position).
 
     The two differ after an outage.  The backlog is flushed behind the live
     record, so it is stored last, and by arrival the map would show an old
@@ -139,7 +186,7 @@ def latest_log(device, database=None):
     to the last arrival.
     """
     database = database or db.web
-    return database.one(
+    row = database.one(
         'SELECT * FROM `log` WHERE `device_id` = %s AND `gsm_timestamp` <= %s '
         'ORDER BY `gsm_timestamp` DESC, `id` DESC LIMIT 1',
         (device['id'], _clock_limit()),
@@ -147,6 +194,7 @@ def latest_log(device, database=None):
         'SELECT * FROM `log` WHERE `device_id` = %s ORDER BY `id` DESC LIMIT 1',
         (device['id'],),
     )
+    return with_position(row, device, database)
 
 
 def to_float(value, default=0.0):
@@ -405,6 +453,8 @@ def summary(device, database=None, log=None):
         'ignition_state': log.get('ignition_state'),
         'fw': device.get('fw'),
         'board': device.get('board'),
+        'hw': device.get('hw'),
+        'hardware': device_events.hw_parsed(device.get('hw')),
         'rat': log.get('rat') or '',
         'operator': db.lookup_operator(log.get('mcc'), log.get('mnc'),
                                        database=database) or '',

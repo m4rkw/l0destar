@@ -36,7 +36,7 @@
             <td>{{ d.state }}</td>
             <td>{% if d.battery_level is not none %}{{ '%.2f' % d.battery_level }}v{% else %}-{% endif %}</td>
             <td>{% if d.speed is not none %}{{ d.speed | round(0) | int }} mph{% else %}-{% endif %}</td>
-            <td>{{ d.fw or '-' }}{% if d.board %}<br><span class="dim">{{ d.board }}</span>{% endif %}</td>
+            <td>{{ d.fw or '-' }}{% if d.board %}<br><span class="dim">{{ d.board }}</span>{% endif %}{% if d.hw %}<br><span class="dim">{{ d.hw }}</span>{% endif %}</td>
             <td>{{ d.operator or '-' }}{% if d.rat %}<br><span class="dim">{{ d.rat }}</span>{% endif %}</td>
           </tr>
           {% endfor %}

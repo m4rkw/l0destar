@@ -151,6 +151,7 @@ def show(args):
             if device.get(column) is not None) or 'none (built values)'),
         ('firmware', device.get('fw') or '-'),
         ('board', device.get('board') or '-'),
+        ('hardware', device.get('hw') or '-'),
         ('configured board', device.get('board_config') or '-'),
         ('installation mode', _install_text(device)),
         ('published firmware', firmware.latest_version(device['imei']) or '-'),

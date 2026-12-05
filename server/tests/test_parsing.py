@@ -47,6 +47,12 @@ def test_board():
     assert telemetry.parse_csv_line(FULL + ',bd=v4.0p1+kline')['board'] == 'v4.0p1+kline'
 
 
+def test_hw_keeps_its_colons_and_slashes():
+    hw = 'pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4'
+    assert telemetry.parse_csv_line(FULL + ',fw=0.4.12,bd=v4.0p1+kline,hw=' + hw)['hw'] == hw
+    assert telemetry.parse_csv_line(FULL + ',hw=' + hw + ',ri=1')['hw'] == hw
+
+
 def test_built_tunables_are_taken_whole_not_split_on_semicolons():
     tb = 'xtt:8;xoa:coolant>=95|rpm>6500;xds:0'
     data = telemetry.parse_csv_line(FULL + ',bd=v4.0p1+kline,tb=' + tb)

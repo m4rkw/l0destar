@@ -1115,6 +1115,39 @@ config APP_GPS_FIX_TIMEOUT_MS
 	int "GPS fix timeout (ms)"
 	default 60000
 
+config APP_LAST_POSITION
+	bool "Keep the last good position across software resets"
+	default y
+	help
+	  Keeps the last good GNSS position (lat/lon/alt/heading) in __noinit
+	  RAM, with a magic and a checksum, so it survives software, watchdog and
+	  fatal-error resets, including an update install, but not power loss or
+	  a pin reset.  Records with no fix of their own, the boot check-in first
+	  among them, carry it as a stale (cl=1) position instead of an empty
+	  one.  It is never treated as a fix.  With none kept, or this off, such
+	  a record carries 0,0.
+
+config APP_BOOT_CHECKIN
+	bool "Send one record at boot without waiting for a GNSS fix"
+	default y
+	help
+	  On every boot, whatever the reset cause or the ignition state, build a
+	  record straight away with no fix (cl=1, the position kept across resets
+	  by APP_LAST_POSITION, or 0,0 if none) and send it, or queue it if there
+	  is no network yet.  It carries the first-record fields (fw=, bd=, hw=,
+	  rst=), so the server hears the unit is back before it has a fix.
+
+config APP_KEYON_NOFIX_SEND_S
+	int "Key on: seconds without a fix before sending one without a position"
+	default 300
+	range 0 86400
+	help
+	  With the key on, a unit that has had no fix for this long sends a record
+	  built from its last known position (cl=1, 0,0 if it has never had one),
+	  and carries on as though a
+	  fix had arrived.  Without it a restart with the key on and no sky view
+	  sent nothing until a fix or a reset.  0 turns it off.
+
 config APP_GPS_COLD_FIX_TIMEOUT_MS
 	int "GPS cold-start fix timeout (ms)"
 	default 300000

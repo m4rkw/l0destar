@@ -1449,3 +1449,49 @@ def test_watchdog_reset_alert_once_stored(device, database, monkeypatch):
     send(device, record(0, 51.50, -0.1, 1, extras=',rid=1'))
     send(device, record(1, 51.51, -0.1, 1, extras=',rid=2,rst=wdt+isr:352'))
     assert alerts == ['Car reset: watchdog, 60 s without data']
+
+
+HW = 'pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4'
+
+
+def hw_events(database, device):
+    return [r['text'] for r in database.all(
+        "SELECT `text` FROM `device_event` WHERE `device_id` = %s AND `text` LIKE 'Hardware%%' "
+        "ORDER BY `id`", (device['id'],))]
+
+
+def device_hw(database, device):
+    return database.one('SELECT `hw` FROM `device` WHERE `id` = %s', (device['id'],))['hw']
+
+
+def test_hw_is_kept_on_the_device_row_and_never_blanked(device, database):
+    send(device, record(0, 51.5, -0.1, 0, extras=',fw=0.4.97,bd=v4.0p1+kline,hw=' + HW))
+    send(device, record(1, 51.5, -0.1, 0))
+
+    assert device_hw(database, device) == HW
+    assert hw_events(database, device) == [
+        'Hardware: pm INA238, imu ASM330LHHX, fl C22817, gn MAX-M10S, mfw 2.0.4']
+
+
+def test_a_changed_part_is_one_event_and_a_replay_adds_none(device, database):
+    changed = HW.replace('INA238', 'INA228')
+    send(device, record(0, 51.5, -0.1, 0, extras=',fw=0.4.97,hw=' + HW))
+    send(device, record(5, 51.5, -0.1, 0, extras=',fw=0.4.97,hw=' + changed))
+
+    assert device_hw(database, device) == changed
+    assert hw_events(database, device)[1:] == ['Hardware changed: pm INA238 -> INA228']
+
+    # The same record handled again with the row as it was before it (the
+    # event's key is the value and the record's time): no second event.
+    entry = {'hw': changed, 'timestamp': '2026-12-03 12:00:00.000000',
+             'gsm_timestamp': '2026-12-03 12:00:00.000000'}
+    for _ in range(2):
+        telemetry._note_hardware(database, {'id': device['id'], 'hw': HW}, entry)
+    assert len(hw_events(database, device)) == 3
+    assert hw_events(database, device)[1:] == ['Hardware changed: pm INA238 -> INA228'] * 2
+
+
+def test_an_invalid_hw_is_not_stored(device, database):
+    send(device, record(0, 51.5, -0.1, 0, extras=',fw=0.4.97,hw=pm:INA 238'))
+
+    assert device_hw(database, device) is None and hw_events(database, device) == []

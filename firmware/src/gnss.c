@@ -86,6 +86,11 @@ const char *gnss_module_version(void)
     return "";
 }
 
+const char *gnss_hw_part(void)
+{
+    return "int";
+}
+
 static void pvt_to_fix(const struct nrf_modem_gnss_pvt_data_frame *pvt,
                        struct gnss_fix *out)
 {

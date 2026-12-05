@@ -16,6 +16,7 @@
 
 #include "app.h"
 #include "ca_cert.h"
+#include "hw_ident_core.h"
 #include "modem_call_mark.h"
 
 LOG_MODULE_REGISTER(modem, CONFIG_APP_LOG_LEVEL);
@@ -391,6 +392,19 @@ int modem_init(void)
         return err;
     }
     lte_lc_register_handler(lte_handler);
+
+    /* The modem firmware's version, for hw= (hw_ident.c). */
+    {
+        char resp[96], fw[24];
+
+        if (MCM_AT_CMD(resp, sizeof(resp), "AT%%SHORTSWVER") == 0 &&
+            hwi_modem_fw(resp, fw, sizeof(fw)) > 0) {
+            hw_ident_set_modem_fw(fw);
+        } else {
+            LOG_WRN("modem firmware version not read");
+            hw_ident_set_modem_fw("none");
+        }
+    }
     LOG_INF("init ok");
     return 0;
 }

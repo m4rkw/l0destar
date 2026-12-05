@@ -1359,6 +1359,27 @@ const char *gnss_module_version(void)
     return s_ver;
 }
 
+const char *gnss_hw_part(void)
+{
+    static char part[32];
+    const char *sp;
+    size_t n;
+
+    if (s_ver[0] == '\0') {
+        return s_dead ? "none" : NULL;
+    }
+    /* s_ver is "<MOD= name> <software>"; a receiver that took no commands
+     * (NMEA only), or sent no MOD=, is not named. */
+    sp = strchr(s_ver, ' ');
+    n = sp ? (size_t)(sp - s_ver) : strlen(s_ver);
+    if (s_nmea_mode || strncmp(s_ver, "u-blox ", 7) == 0 || n >= sizeof(part)) {
+        return "M10S";
+    }
+    memcpy(part, s_ver, n);
+    part[n] = '\0';
+    return part;
+}
+
 int gnss_set_rate_hz(int hz)
 {
     if (hz < 1 || hz > 10) {

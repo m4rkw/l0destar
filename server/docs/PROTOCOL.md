@@ -46,6 +46,7 @@ Anything after the twelve fixed fields is a comma-separated group of
 | `int`, `ma` | settings the device believes it has | per-packet |
 | `fw` | running firmware version; also kept on the device row (`device.fw`), written when it changes | **carried forward** |
 | `bd` | board the running build is for, for example `v4.0p1+kline`; stored as `board` | **carried forward** while `fw` is the same; from firmware without it, read from the image published at that version; also kept on the device row (`device.board`), which a build that names none leaves as it was |
+| `hw` | the parts fitted, `<role>:<value>` joined by `/`, for example `pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4` (roles `pm`, `imu`, `fl`, `gn`, `io`, `mfw`; value characters `A-Za-z0-9._+-`; at most 128 characters in all, else dropped). Sent on the first record after boot and on settings sync. Kept only on the device row (`device.hw`), merged per role with what it holds (a role the record leaves out, such as `gn` on a wake without GNSS, keeps its last value; an explicit `none` replaces it), never blanked by a record without it; a change from a known value is a device event (`Hardware changed: pm INA228 -> INA238`). The API returns it as `hw` and as `hardware` (`power_monitor`, `imu`, `flash`, `gnss`, `io_expander`, `modem_fw`) | device row |
 | `fi` | sent beside `bd` (live records): `1` = the build takes no updates (`APP_FOTA_INHIBIT`, or built without FOTA), `0` = it does. Kept on `device.fota_inhibit`; a record with `bd` and no `fi` sets it back to NULL (firmware that does not say) | device row |
 | `mcc`, `mnc`, `lac`, `cid` | serving cell | **carried forward** |
 | `rat` | `CATM1` or `NBIOT` | **carried forward** |
@@ -619,6 +620,23 @@ carry two objects keyed by code: `tunables_built` (the reported values, null
 where unknown) and `tunables` (the value in use: the override column if not
 NULL, else the built value, else null). Example:
 `tb=xtt:8;xpi:900;xoa:coolant>=95|rpm>6500;xds:0`.
+
+`hw=` is a record field, sent by the unit beside `fw=`/`bd=` (first record after
+each boot, settings-sync records) and again on any later record where it has
+changed, and in a second alert (`hw=...`) after the `config` reply. It lists the
+chips the board carries as `role:value` tokens joined by `/`, in the order
+`pm` (battery monitor: `INA228`/`INA238`), `imu` (WHO_AM_I part: `ASM330LHHX`,
+or `IMU<hex>`), `fl` (external flash JEDEC ID, six hex digits, v4.0p2/v5.0p2),
+`gn` (GNSS: the receiver's `MOD=` name, e.g. `MAX-M10S`, or `int` for the
+nRF9151's own), `io` (expander: `TCA6408A`, v5.0p2) and `mfw` (modem firmware
+version). Values are `[A-Za-z0-9._+-]` only and the whole string is at most 120
+characters; neither `/` nor `:` needs special handling, the field is split
+like any other (on `,`, then `;`). A part the board does not have has no token;
+one it has that did not answer is `none`; one whose answer was not in yet when
+the record was written (the receiver's version reply, the flash behind a CAN
+rail that was down at boot, `mfw`) is left out, so a record's string may lack
+tokens that a later one has: take the latest. Example:
+`hw=pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4`.
 
 Commands are deleted as they are handed over, so delivery is at-most-once. A
 command lost to a dropped reply is re-queued by whoever issued it, which is

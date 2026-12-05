@@ -65,6 +65,16 @@ def test_the_versions_are_read_from_the_device_row(tool, capsys, device, databas
     assert re.search(r'board\s+v3\.4\+kline', out)
 
 
+def test_show_prints_the_hardware(tool, capsys, device, database):
+    hw = 'pm:INA238/imu:ASM330LHHX/mfw:2.0.4'
+    out = run(tool, capsys, 'show', device['imei'])[1]
+    assert re.search(r'hardware\s+-', out)
+
+    database.query("UPDATE `device` SET `hw` = %s WHERE `id` = %s", (hw, device['id']))
+    out = run(tool, capsys, 'show', device['imei'])[1]
+    assert re.search(r'hardware\s+' + re.escape(hw), out)
+
+
 def test_show_prints_settings_but_never_the_key(tool, capsys, device, database):
     database.query("INSERT INTO `command` (`device_id`, `timestamp`, `command`) "
                    "VALUES (%s, NOW(6), 'locate')", (device['id'],))

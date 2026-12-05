@@ -48,6 +48,7 @@ CREATE TABLE `device` (
   -- not on every record (telemetry._note_versions).
   `fw`            VARCHAR(16)  DEFAULT NULL COMMENT 'firmware version the newest live record reported',
   `board`         VARCHAR(32)  DEFAULT NULL COMMENT 'board that build is for (bd=); empty when not known',
+  `hw`            VARCHAR(128) DEFAULT NULL COMMENT 'fitted parts the unit last reported (hw=), role:value joined by /; never blanked',
 
   -- What the unit says it is running (ap=) and the last command(s) it ran
   -- (ak=), with the time; see migrations/2026-11-04_device_applied.sql.

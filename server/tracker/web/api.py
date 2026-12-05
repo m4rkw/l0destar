@@ -501,6 +501,8 @@ def get_config():
     # The board the unit reports and the one configured for it, and where an
     # installation stands (install.py).
     result['board'] = device.get('board')
+    result['hw'] = device.get('hw')
+    result['hardware'] = device_events.hw_parsed(device.get('hw'))
     result.update(install.state(device))
     # The version published for the configured board, null if none.
     result['install_image'] = firmware.install_image(device)
@@ -838,6 +840,8 @@ def status():
         'settings': telemetry.device_config(device),
         'firmware': device.get('fw'),
         'board': device.get('board'),
+        'hw': device.get('hw'),
+        'hardware': device_events.hw_parsed(device.get('hw')),
         'last_seen': row['timestamp'].strftime('%Y-%m-%d %H:%M:%S')
         if row and row.get('timestamp') else None,
     })

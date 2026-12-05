@@ -25,6 +25,7 @@ handle it is given (.one / .all / .query, as in db.py) and nothing else.
 """
 
 import datetime
+import hashlib
 import json
 import logging
 import re
@@ -286,6 +287,82 @@ def firmware_text(what, version, other=None):
     if what == 'failed' and other:
         text += ', still on %s' % other
     return text
+
+
+# Hardware the unit reports (hw=pm:INA238/imu:ASM330LHHX/fl:C22817/...): a role
+# code, a colon and a value, joined by '/'.  The API names the roles in full.
+HW_RE = re.compile(r'[A-Za-z0-9._+:/-]{1,128}')
+HW_ROLES = (
+    ('pm', 'power_monitor'), ('imu', 'imu'), ('fl', 'flash'),
+    ('gn', 'gnss'), ('io', 'io_expander'), ('mfw', 'modem_fw'),
+)
+_HW_ROLE_NAMES = dict(HW_ROLES)
+
+
+def hw_valid(raw):
+    """True when raw is a hardware string the server will keep."""
+    return isinstance(raw, str) and HW_RE.fullmatch(raw) is not None
+
+
+def hw_roles(raw):
+    """{role code: value} from a hw string, in the order it was sent.  A token
+    with no colon or no value is skipped; a role named twice keeps the last."""
+    roles = {}
+    for token in (raw or '').split('/'):
+        role, sep, value = token.partition(':')
+        if sep and role and value:
+            roles[role] = value
+    return roles
+
+
+def hw_parsed(raw):
+    """{readable role: value} for the API (power_monitor, imu, flash, gnss,
+    io_expander, modem_fw; a role not known keeps its code), or None when the
+    unit has reported no hardware."""
+    if not raw:
+        return None
+    return {_HW_ROLE_NAMES.get(role, role): value
+            for role, value in hw_roles(raw).items()}
+
+
+def hw_merge(new, old):
+    """The hardware string to keep: the new report's roles over the old ones.
+    The unit leaves out a part that has not answered yet (no GNSS on a parked
+    wake), so a role missing from new keeps its old value; an explicit 'none'
+    still replaces it.  Known roles in their usual order, then any others.
+    Falls back to new as sent if the merge would not be a valid string."""
+    roles = hw_roles(old)
+    roles.update(hw_roles(new))
+    known = [code for code, _ in HW_ROLES]
+    order = [r for r in known if r in roles] + [r for r in roles if r not in known]
+    merged = '/'.join('%s:%s' % (r, roles[r]) for r in order)
+    return merged if hw_valid(merged) else new
+
+
+def hw_ref(hw, at):
+    """The row key of the event for a hardware string first seen in the record
+    built at `at`: a short digest of the string (the whole of it would eat the
+    key's 96 characters) and the time, so the same record seen again adds
+    nothing."""
+    return ref('hw', hashlib.sha1(hw.encode('ascii')).hexdigest()[:12], at)
+
+
+def hardware_text(new, old=None):
+    """The line for a hardware report.  With no old string it is the first one
+    the unit has sent: 'Hardware: pm INA238, imu ASM330LHHX'.  With one it
+    names only the roles that changed: 'Hardware changed: pm INA228 -> INA238'
+    ('-' for a role that was not, or is no longer, reported).  None when the
+    two say the same."""
+    now = hw_roles(new)
+    if not old:
+        return 'Hardware: ' + ', '.join('%s %s' % item for item in now.items())
+    before = hw_roles(old)
+    changes = ['%s %s -> %s' % (role, before.get(role, '-'), now.get(role, '-'))
+               for role in list(now) + [r for r in before if r not in now]
+               if before.get(role) != now.get(role)]
+    if not changes:
+        return None
+    return 'Hardware changed: ' + ', '.join(changes)
 
 
 def command_text(what, command):

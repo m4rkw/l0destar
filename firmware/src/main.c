@@ -1189,6 +1189,33 @@ static bool have_position(void)
     return g_gnss.lat_str[0] != '\0' && g_gnss.lon_str[0] != '\0';
 }
 
+/* Key on and no record yet: when the wait for a fix began (0 = not waiting).
+ * With APP_KEYON_NOFIX_SEND_S set, the wait ends in a record without a fresh
+ * position instead of going on silently. */
+static int64_t s_keyon_nofix_since_ms;
+static bool s_keyon_nofix_flush;    /* that record is not left to a batch */
+
+/* The boot check-in (APP_BOOT_CHECKIN): one record at once, with no position
+ * if there is none, so the server hears the unit is back before it has a fix.
+ * Built and handed to send_data(), which puts it in the backlog if there is no
+ * registration, so it goes out on connect and never holds the boot up.  It
+ * carries fw=, bd=, hw= and rst= as the first record after a boot does, and
+ * they ride the next one too until a reply says they landed. */
+static void boot_checkin(void)
+{
+    if (!IS_ENABLED(CONFIG_APP_BOOT_CHECKIN)) {
+        return;
+    }
+    ignition = (char)ignition_read();
+    read_udp_response = true;
+    record_no_position = true;
+    if (collect_data(ignition) > 0) {
+        send_data();
+        data_reset();
+    }
+    record_no_position = false;
+}
+
 /* Timed wakes that go looking for a first fix: the 1st, 2nd, 4th, 8th and
  * 16th, then every 16th.  At the 3600 s boot interval that is 1, 2, 4, 8 and
  * 16 hours, then every 16 hours. */
@@ -1436,6 +1463,25 @@ static bool rail_low(void)
     return v > 0.0f && v < BATTERY_POWEROFF_LEVEL && !battery_on_backup(v);
 }
 
+/* A key wake can land on the crank: the starter pulls the rail to 8-10 V for
+ * a second or two, and a lockout then would drop the modem and the GNSS
+ * backup supply just as the drive starts.  Low on a key wake means low for
+ * all of KEY_RAIL_SETTLE_MS; a flat battery stays low, a crank does not. */
+#define KEY_RAIL_SETTLE_MS 3000
+#define KEY_RAIL_POLL_MS 500
+
+static bool rail_low_after_crank(void)
+{
+    for (int waited = 0; waited < KEY_RAIL_SETTLE_MS; waited += KEY_RAIL_POLL_MS) {
+        k_msleep(KEY_RAIL_POLL_MS);
+        watchdog_kick();
+        if (!rail_low()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Low-voltage lockout.  A car battery (not the backup module: on_backup never
  * gets here) that has fallen under the power-off level is not asked for
  * anything more.  Every rail goes off, the modem is powered down, the
@@ -1525,6 +1571,7 @@ static bool low_battery_lockout(void)
 static void do_sleep(void)
 {
     LOG_INF("entering sleep");
+    lastpos_settle();
     engine_verdict_reset();
     log_stack_check();
     data_gap_reset();
@@ -1854,7 +1901,8 @@ static void do_sleep(void)
          * power-off level locks the unit out before anything else starts.
          * (A BACKUP_PWR change that came in since the look above waits for
          * the next pass, which is at once.) */
-        if ((key_wake || !bkp_changed()) && rail_low()) {
+        if ((key_wake || !bkp_changed()) && rail_low() &&
+            (!key_wake || rail_low_after_crank())) {
             console_resume();
             LOG_WRN("battery under %.2fV - lockout until the key is on and "
                     "the rail is back", (double)BATTERY_POWEROFF_LEVEL);
@@ -2465,6 +2513,7 @@ static void do_sleep(void)
             data_log_signal_ref(false, 0);
 
             if (search_gps) {
+                lastpos_settle();   /* a first fix after a boot, or a moved one */
                 gnss_stop();
                 hw_domain_release(HW_DOMAIN_AUX, HW_DOMAIN_USER_GNSS);
                 s_move_needs_gps = false;
@@ -2703,6 +2752,7 @@ static bool drain_ign_sleep(void)
  * would otherwise drop it for a moment and lose what it keeps. */
 static void ign_sleep_down(bool *accel_low)
 {
+    lastpos_settle();
     gnss_stop();
     databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_PARKED_MS, drain_ign_sleep);
     transport_close();
@@ -2907,11 +2957,16 @@ static void do_ignition_sleep(void)
             }
             use_cached_gps = true;
             read_udp_response = true;
-            /* A failed fix leaves the last position to report from. */
+            /* A failed fix leaves the last position to report from, or, with
+             * none yet, a record without one: the wait for a fix does not
+             * keep the unit silent. */
             force_record = have_position();
+            record_no_position = !have_position() &&
+                                 CONFIG_APP_KEYON_NOFIX_SEND_S > 0;
             int have_record = collect_data(ignition);
 
             force_record = false;
+            record_no_position = false;
             if (have_record > 0) {
                 gnss_stop();
                 /* The socket stays open for the replies — see send_data(). */
@@ -3148,6 +3203,7 @@ int main(void)
         return 0;
     }
     settings_load();
+    lastpos_init();
 
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
     /* Restarted in installation mode.  After a power cycle the carrier board
@@ -3215,8 +3271,8 @@ int main(void)
      * remember having said it, so a board with a dead part reports again
      * after every restart, FOTA reboots included. */
     if (hw_power_init()) {
-        LOG_WRN("INA228 init failed — voltage unavailable");
-        alert_enqueue("INA228 not responding (I2C): no battery voltage",
+        LOG_WRN("INA2x8 init failed — voltage unavailable");
+        alert_enqueue("INA2x8 not responding (I2C): no battery voltage",
                       CONFIG_APP_HW_FAULT_PRIORITY);
     }
     if (hw_accel_init()) {
@@ -3276,7 +3332,7 @@ int main(void)
 #if IS_ENABLED(CONFIG_APP_VOLTAGE_TEST)
     printk("\n*** VOLTAGE TEST — streaming INA228 VBUS at 2 Hz ***\n");
     if (!hw_power_available()) {
-        printk("INA228 not available — nothing to read.\n");
+        printk("INA2x8 not available — nothing to read.\n");
     }
     for (;;) {
         float v = battery_read_voltage();
@@ -3394,6 +3450,9 @@ int main(void)
     } else {
         LOG_INF("no network yet — skipping A-GNSS, GNSS will ask later");
     }
+
+    /* Before the receiver starts, while the radio is entirely LTE's. */
+    boot_checkin();
 
     if (s_state != STATE_SLEEP) {
         gnss_start();
@@ -3771,9 +3830,35 @@ int main(void)
 #endif
 
             s_record_ignition = ignition;
+            if (ignition != 0) {
+                s_keyon_nofix_since_ms = 0;
+            } else if (s_keyon_nofix_since_ms == 0) {
+                s_keyon_nofix_since_ms = k_uptime_get();
+            }
             int have_record = collect_data(ignition);
             force_record = false;
             collect_fix_wait_ms = 0;
+
+            /* Key on and no fix for APP_KEYON_NOFIX_SEND_S (a restart under
+             * cover, a drive that cannot see the sky): report without one,
+             * from the last position if there is one, and carry on as if a
+             * fix had come — the engine-off case reaches ignition sleep. */
+            if (!have_record && ignition == 0 &&
+                CONFIG_APP_KEYON_NOFIX_SEND_S > 0 &&
+                k_uptime_get() - s_keyon_nofix_since_ms >=
+                    (int64_t)CONFIG_APP_KEYON_NOFIX_SEND_S * 1000) {
+                record_no_position = true;
+                have_record = collect_data(ignition);
+                record_no_position = false;
+                if (have_record) {
+                    s_keyon_nofix_flush = true;
+                    LOG_INF("no fix for %d s with the key on — reporting "
+                            "without one", CONFIG_APP_KEYON_NOFIX_SEND_S);
+                }
+            }
+            if (have_record) {
+                s_keyon_nofix_since_ms = 0;
+            }
 
             if (have_record && !last_record_stale) led_gps_fixed();
             if (!have_record) {
@@ -3828,6 +3913,7 @@ int main(void)
                          || previous_ignition == -1
                          || send_int_to_server
                          || !last_send_ok
+                         || s_keyon_nofix_flush
                          /* key on, engine off: nothing to wait for, and
                           * sleep is entered from the send */
                          || (!engine_running && !s_coasting)
@@ -3851,6 +3937,7 @@ int main(void)
 #endif
             }
 #endif
+            s_keyon_nofix_flush = false;
             if (flush) {
                 s_state = STATE_SEND;
             }

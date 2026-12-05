@@ -19,13 +19,25 @@ static const struct bb_i2c ina_bus = {
 #define INA228_ADC_CONT 0xB920
 #define INA228_ADC_SHUT 0x0920
 
+/* INA228 and INA238 share the address, manufacturer ID and ADC_CONFIG
+ * layout; DEVICE_ID (0x3F) tells them apart (die ID in bits 15:4).  VBUS
+ * differs: 20 bits left-justified in 24 at 195.3125 uV (INA228), 16 bits
+ * at 3.125 mV (INA238). */
+#define INA_DEVICE_ID   0x3F
+#define INA_VBUS        0x05
+#define INA228_DIE      0x228
+#define INA238_DIE      0x238
+
+static bool s_ina238;
+static bool s_ident;    /* DEVICE_ID read: s_ina238 is the answer */
+
 static bool s_ok;
 static bool s_converting;   /* ADC in continuous mode (hw_power_wake) */
 
 int hw_power_init(void)
 {
 	bb_init(&ina_bus);
-	bb_pin_test(&ina_bus, "INA228");
+	bb_pin_test(&ina_bus, "INA2x8");
 	if (PIN_INA_ALRT >= 0) {
 		gpio_pin_configure(hw_gpio0, PIN_INA_ALRT, GPIO_INPUT);
 	}
@@ -48,21 +60,33 @@ int hw_power_init(void)
 	}
 
 	if (!bb_write16(&ina_bus, INA228_ADDR, 0x00, 0x8000)) {
-		LOG_ERR("INA228 reset NACK");
+		LOG_ERR("INA2x8 reset NACK");
 		return -EIO;
 	}
 	k_msleep(5);
 
 	uint8_t id[2];
 	if (!bb_read_regs(&ina_bus, INA228_ADDR, 0x3E, id, 2)) {
-		LOG_ERR("INA228 MFR_ID NACK");
+		LOG_ERR("INA2x8 MFR_ID NACK");
 		return -EIO;
 	}
 	uint16_t mfr = (id[0] << 8) | id[1];
 	if (mfr != 0x5449) {
-		LOG_ERR("INA228 MFR_ID=0x%04X (expect 0x5449)", mfr);
+		LOG_ERR("INA2x8 MFR_ID=0x%04X (expect 0x5449)", mfr);
 		return -EIO;
 	}
+	if (!bb_read_regs(&ina_bus, INA228_ADDR, INA_DEVICE_ID, id, 2)) {
+		LOG_ERR("INA DEVICE_ID NACK");
+		return -EIO;
+	}
+	uint16_t die = (uint16_t)((id[0] << 8) | id[1]) >> 4;
+	if (die != INA228_DIE && die != INA238_DIE) {
+		LOG_ERR("INA DEVICE_ID=0x%02X%02X (expect INA228 or INA238)",
+			id[0], id[1]);
+		return -EIO;
+	}
+	s_ina238 = die == INA238_DIE;
+	s_ident = true;
 
 	bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_CONT);
 	bb_write16(&ina_bus, INA228_ADDR, 0x0B, 0x0000);
@@ -71,7 +95,8 @@ int hw_power_init(void)
 	s_ok = true;
 	s_converting = true;
 	float v = battery_read_voltage();
-	LOG_INF("INA228 ready — VBUS=%.3f V", (double)v);
+	LOG_INF("%s ready — VBUS=%.3f V", s_ina238 ? "INA238" : "INA228",
+		(double)v);
 	return 0;
 }
 
@@ -87,6 +112,11 @@ void hw_aux_power_on(void)
 void hw_aux_power_off(void)
 {
     hw_domain_release(HW_DOMAIN_AUX, HW_DOMAIN_USER_MAIN);
+}
+
+const char *hw_power_part(void)
+{
+	return !s_ident ? "none" : s_ina238 ? "INA238" : "INA228";
 }
 
 bool hw_power_available(void)
@@ -108,6 +138,31 @@ int backup_pwr_read(void)
 bool battery_on_backup(float v)
 {
 	return BACKUP_SUPPLY_MAX > 0.0f && v >= BACKUP_SUPPLY_MIN && v <= BACKUP_SUPPLY_MAX;
+}
+
+/* One VBUS read in volts, either chip; false on a NACK. */
+static bool ina_vbus_read(float *v)
+{
+	uint8_t buf[3];
+
+	if (s_ina238) {
+		if (!bb_read_regs(&ina_bus, INA228_ADDR, INA_VBUS, buf, 2)) {
+			return false;
+		}
+		/* Two's complement, but the bus input is never negative. */
+		int16_t raw = (int16_t)((uint16_t)buf[0] << 8 | buf[1]);
+
+		*v = (float)(raw < 0 ? 0 : raw) * 3.125e-3f;
+		return true;
+	}
+	if (!bb_read_regs(&ina_bus, INA228_ADDR, INA_VBUS, buf, 3)) {
+		return false;
+	}
+	uint32_t raw = ((uint32_t)buf[0] << 16 |
+			(uint32_t)buf[1] << 8 | buf[2]) >> 4;
+
+	*v = (float)raw * 195.3125e-6f;
+	return true;
 }
 
 float battery_read_voltage(void)
@@ -148,13 +203,11 @@ float battery_read_voltage(void)
 		if (i > 0) {
 			k_msleep(BATTERY_SAMPLE_GAP_MS);
 		}
-		uint8_t buf[3];
-		if (!bb_read_regs(&ina_bus, INA228_ADDR, 0x05, buf, 3)) {
+		float v;
+
+		if (!ina_vbus_read(&v)) {
 			continue;
 		}
-		uint32_t raw = ((uint32_t)buf[0] << 16 |
-				(uint32_t)buf[1] << 8 | buf[2]) >> 4;
-		float v = (float)raw * 195.3125e-6f;
 
 		if (n == 0 || v < lo) lo = v;
 		if (n == 0 || v > hi) hi = v;
@@ -191,22 +244,17 @@ float battery_poll_voltage(void)
 #else
 	if (!s_ok) return -1.0f;
 
-	uint8_t buf[3];
+	float v;
 	bool ok;
 
 	bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_CONT);
 	k_msleep(3);    /* past the first bus conversion (~1.05 ms), so not the
 			 * value left over from before the shutdown */
-	ok = bb_read_regs(&ina_bus, INA228_ADDR, 0x05, buf, 3);
+	ok = ina_vbus_read(&v);
 	if (!s_converting) {
 		bb_write16(&ina_bus, INA228_ADDR, INA228_ADC_CFG, INA228_ADC_SHUT);
 	}
-	if (!ok) {
-		return -1.0f;
-	}
-	uint32_t raw = ((uint32_t)buf[0] << 16 |
-			(uint32_t)buf[1] << 8 | buf[2]) >> 4;
-	return (float)raw * 195.3125e-6f;
+	return ok ? v : -1.0f;
 #endif
 }
 
@@ -240,6 +288,12 @@ int64_t g_debug_key_on_ms;
 
 static bool s_ign_held;
 
+/* A released pin has its input buffer disconnected and reads 0, which is
+ * "ignition ON": one caller releasing the pin between another's pull-up and
+ * read would see the key on.  The lock makes pull-up, settle, read and
+ * release one step. */
+static K_MUTEX_DEFINE(s_ign_lock);
+
 void ignition_sense_hold(bool on)
 {
 	if (!IS_ENABLED(CONFIG_APP_IGN_PULSED_PULLUP)) {
@@ -247,26 +301,36 @@ void ignition_sense_hold(bool on)
 	}
 	static bool configured;
 
-	if (configured && s_ign_held == on) {
-		return;     /* the parked loop re-arms every pass */
+	k_mutex_lock(&s_ign_lock, K_FOREVER);
+	if (!configured || s_ign_held != on) {
+		/* the parked loop re-arms every pass */
+		configured = true;
+		s_ign_held = on;
+		gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE,
+				   on ? (GPIO_INPUT | GPIO_PULL_UP)
+				      : GPIO_DISCONNECTED);
 	}
-	configured = true;
-	s_ign_held = on;
-	gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE,
-			   on ? (GPIO_INPUT | GPIO_PULL_UP) : GPIO_DISCONNECTED);
+	k_mutex_unlock(&s_ign_lock);
 }
 
 static int ign_pin_get(void)
 {
 	int v;
 
-	if (!IS_ENABLED(CONFIG_APP_IGN_PULSED_PULLUP) || s_ign_held) {
+	if (!IS_ENABLED(CONFIG_APP_IGN_PULSED_PULLUP)) {
 		return gpio_pin_get(hw_gpio0, PIN_IGN_SENSE);
 	}
-	gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE, GPIO_INPUT | GPIO_PULL_UP);
-	k_busy_wait(IGN_PULSE_SETTLE_US);
-	v = gpio_pin_get(hw_gpio0, PIN_IGN_SENSE);
-	gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE, GPIO_DISCONNECTED);
+	k_mutex_lock(&s_ign_lock, K_FOREVER);
+	if (s_ign_held) {
+		v = gpio_pin_get(hw_gpio0, PIN_IGN_SENSE);
+	} else {
+		gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE,
+				   GPIO_INPUT | GPIO_PULL_UP);
+		k_busy_wait(IGN_PULSE_SETTLE_US);
+		v = gpio_pin_get(hw_gpio0, PIN_IGN_SENSE);
+		gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE, GPIO_DISCONNECTED);
+	}
+	k_mutex_unlock(&s_ign_lock);
 	return v;
 }
 

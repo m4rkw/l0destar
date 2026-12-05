@@ -17,6 +17,9 @@ pytestmark = needs_db
 
 CAR = '350000000000000'
 VAN = '350000000000001'
+HW = 'pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4'
+HW_PARSED = {'power_monitor': 'INA238', 'imu': 'ASM330LHHX', 'flash': 'C22817',
+             'gnss': 'MAX-M10S', 'modem_fw': '2.0.4'}
 
 
 def send(device, *lines):
@@ -64,6 +67,18 @@ def test_the_versions_are_read_from_the_device_row(client, logged_in, device, da
 
     status = client.get('/api/1.0/status?imei=%s' % CAR).get_json()
     assert (status['firmware'], status['board']) == ('0.4.77', 'v3.4+kline')
+
+
+def test_the_hardware_is_shown_on_the_page_and_in_the_apis(client, logged_in, bearer, device, database):
+    send(device, record(0, 51.5, -0.1, 1, extras=',fw=0.4.12,bd=v4.0p1+kline,hw=' + HW))
+
+    assert HW in client.get('/devices').get_data(as_text=True)
+    status = client.get('/api/1.0/status?imei=%s' % CAR).get_json()
+    assert (status['hw'], status['hardware']) == (HW, HW_PARSED)
+    listed = client.get('/api/1.0/devices').get_json()['devices'][0]
+    assert (listed['hw'], listed['hardware']) == (HW, HW_PARSED)
+    config_ = client.get('/api/1.0/config?imei=%s' % CAR, headers=bearer).get_json()
+    assert (config_['hw'], config_['hardware']) == (HW, HW_PARSED)
 
 
 def test_device_list_says_how_to_enrol_when_empty(client, logged_in, database):

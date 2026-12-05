@@ -89,6 +89,7 @@ def carpos(ws):
 
             for row in rows:
                 resume_from = max(resume_from, row['id'])
+                row = devices.with_position(row, device, handle)
                 ws.send(json.dumps(
                     devices.position(row, database=handle),
                     separators=(',', ':')))

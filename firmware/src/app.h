@@ -116,6 +116,11 @@ extern bool  use_cached_gps;
 /* Build the record even without a GPS fix (last known position, flagged
  * cl=1).  Set only for ignition changes — see collect_data(). */
 extern bool  force_record;
+/* Build the record at once from the last known position, or with none at all
+ * (empty latitude and longitude, cl=1): no fix is awaited and nothing is
+ * dropped for lacking one.  For the boot check-in and the bounded key-on
+ * wait, whose point is that the server hears from the unit. */
+extern bool  record_no_position;
 /* Set by collect_data(): the record it just built has no live fix behind it. */
 extern bool  last_record_stale;
 /* The drive stream (APP_DRIVE_STREAM) asks collect_data() for two things.
@@ -201,6 +206,20 @@ int  crypto_decrypt(const uint8_t *ct, size_t ct_len,
 
 void settings_load(void);
 void settings_print(void);
+
+/* The last good fix, kept in __noinit RAM across software resets, not power
+ * loss (lastpos.c).  Never in
+ * g_gnss: it is not a fix.  lastpos_get() fills the position fields of a stale
+ * record, false if none is stored. */
+#if IS_ENABLED(CONFIG_APP_LAST_POSITION)
+void lastpos_init(void);
+bool lastpos_get(struct gnss_fix *out);
+void lastpos_settle(void);      /* keep g_gnss as the last position */
+#else
+static inline void lastpos_init(void) {}
+static inline bool lastpos_get(struct gnss_fix *out) { (void)out; return false; }
+static inline void lastpos_settle(void) {}
+#endif
 
 int  modem_init(void);
 int  modem_provision_tls(void);
@@ -305,6 +324,16 @@ int32_t  gnss_last_wait_ms(void);
 /* What the receiver said it is, e.g. "MAX-M10S SPG 5.10", or "" before it has
  * answered.  The SiP's own receiver (gnss.c) has no such thing and gives "". */
 const char *gnss_module_version(void);
+
+/* The receiver for the hw= field: "int" for the SiP's own, the external one's
+ * module name ("MAX-M10S"), "none" if it never answered, NULL while it has
+ * not yet. */
+const char *gnss_hw_part(void);
+
+/* The hw= string (hw_ident.c): role:value tokens, at most 120 chars.  Tokens
+ * for parts whose identity is not in yet are left out. */
+size_t hw_ident_string(char *buf, size_t size);
+void   hw_ident_set_modem_fw(const char *fw);
 
 #ifdef CONFIG_APP_BOARD_HAS_EXT_GNSS
 /* With the external receiver (src/gnss_ext.c) gnss_blocked_ms() and
@@ -654,12 +683,17 @@ int  hw_gpio_init(void);
 int  hw_selftest(void);
 int  hw_power_init(void);
 bool hw_power_available(void);
+/* "INA228" or "INA238" once init has read its DEVICE_ID, else "none". */
+const char *hw_power_part(void);
 void hw_power_shutdown(void);
 void hw_power_wake(void);
 void hw_aux_power_on(void);
 void hw_aux_power_off(void);
 int  hw_accel_init(void);
 bool accel_available(void);
+/* The IMU by its WHO_AM_I: "ASM330LHHX" (0x6B), "IMU<hex>" for another, or
+ * "none" if it never answered. */
+const char *accel_part(void);
 int  kline_init(void);
 int  kline_self_test(void);
 int  kline_test(void);

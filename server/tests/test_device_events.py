@@ -486,3 +486,50 @@ def test_fault_text():
 ])
 def test_alert_event(message, event):
     assert ev.alert_event(message) == event
+
+
+# -- hardware (hw=) ------------------------------------------------------------------
+
+HW = 'pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4'
+
+
+@pytest.mark.parametrize('raw,ok', [
+    (HW, True), ('pm:INA238', True), ('a' * 128, True), ('a' * 129, False),
+    ('', False), ('pm:INA 238', False), ('pm:INA238\n', False),
+    ('pm:INA238;x', False), ('pm:INA238,x', False), (None, False),
+])
+def test_hw_valid(raw, ok):
+    assert ev.hw_valid(raw) is ok
+
+
+def test_hw_is_parsed_into_readable_roles():
+    assert ev.hw_parsed(HW) == {
+        'power_monitor': 'INA238', 'imu': 'ASM330LHHX', 'flash': 'C22817',
+        'gnss': 'MAX-M10S', 'modem_fw': '2.0.4'}
+    assert ev.hw_parsed('io:TCA9534') == {'io_expander': 'TCA9534'}
+    assert ev.hw_parsed('xx:1/pm:A') == {'xx': '1', 'power_monitor': 'A'}   # unknown role kept
+    assert ev.hw_parsed('junk/pm:/:x/pm:A') == {'power_monitor': 'A'}
+    assert ev.hw_parsed(None) is None and ev.hw_parsed('') is None
+
+
+def test_hardware_text_first_value_lists_everything():
+    assert ev.hardware_text('pm:INA238/imu:ASM330LHHX') == \
+        'Hardware: pm INA238, imu ASM330LHHX'
+
+
+def test_hardware_text_change_lists_only_changed_roles():
+    assert ev.hardware_text('pm:INA238/imu:X/mfw:2.0.4', 'pm:INA228/imu:X/mfw:2.0.4') == \
+        'Hardware changed: pm INA228 -> INA238'
+    assert ev.hardware_text('pm:INA238/gn:M/io:T', 'pm:INA238/imu:X/gn:M') == \
+        'Hardware changed: io - -> T, imu X -> -'
+    assert ev.hardware_text('imu:X/pm:A', 'pm:A/imu:X') is None       # same parts, other order
+
+
+def test_hw_merge_keeps_roles_the_report_left_out():
+    old = 'pm:INA238/imu:ASM330LHHX/gn:MAX-M10S/mfw:2.0.4'
+    assert ev.hw_merge('pm:INA238/imu:ASM330LHHX/mfw:2.0.4', old) == old
+    assert ev.hw_merge('gn:none', old) == \
+        'pm:INA238/imu:ASM330LHHX/gn:none/mfw:2.0.4'
+    assert ev.hw_merge('mfw:2.0.5/pm:INA228', old) == \
+        'pm:INA228/imu:ASM330LHHX/gn:MAX-M10S/mfw:2.0.5'
+    assert ev.hw_merge('pm:INA238', None) == 'pm:INA238'

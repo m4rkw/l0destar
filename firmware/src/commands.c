@@ -10,6 +10,7 @@
 #include "app.h"
 #include "backup_cutoff.h"
 #include "hw_domain.h"
+#include "hw_ident_core.h"
 #include "install.h"
 
 LOG_MODULE_REGISTER(cmd, CONFIG_APP_LOG_LEVEL);
@@ -308,6 +309,14 @@ void cmd_run(char *cmd)
                  (ignition == 0) ? "on" : "off",
                  k_uptime_get() / 1000);
         alert_enqueue(msg, 0);
+
+        /* The chips, a message of their own: with them the one above would
+         * not fit the alert's 120 bytes. */
+        char hw[HWI_MAX + 4] = "hw=";
+
+        if (hw_ident_string(hw + 3, sizeof(hw) - 3) > 0) {
+            alert_enqueue(hw, 0);
+        }
     }
 
     if (strstr(cmd, "netscan")) {

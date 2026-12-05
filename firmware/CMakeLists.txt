@@ -24,6 +24,7 @@ target_sources(app PRIVATE
     src/hw_domain.c
     src/hw_selftest.c
     src/hw_power.c
+    src/hw_ident.c
     src/hw_can.c
     src/hw_accel.c
     src/hw_kline.c
@@ -51,6 +52,7 @@ else()
 endif()
 
 # Installation mode (src/install.c; pure parts in install_core.h).
+target_sources_ifdef(CONFIG_APP_LAST_POSITION app PRIVATE src/lastpos.c)
 target_sources_ifdef(CONFIG_APP_INSTALL_MODE app PRIVATE src/install.c)
 
 # Interactive bring-up rig (board_test.sh) — bench builds only.

@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -17,6 +18,7 @@ static const struct bb_i2c acc_bus = {
 };
 
 static bool s_ok;
+static uint8_t s_who;    /* WHO_AM_I as read at init; 0 = no answer */
 static bool s_gyro_on;    /* CTRL2_G at 104 Hz, not power-down */
 
 #define ACC_ADDR       0x6A
@@ -83,6 +85,7 @@ int hw_accel_init(void)
 		}
 		k_msleep(100);
 	}
+	s_who = who;
 	if (who == 0) {
 		LOG_ERR("ACC WHO_AM_I NACK (no response after retries)");
 		return -EIO;
@@ -113,6 +116,20 @@ int hw_accel_init(void)
 	s_ok = true;
 	LOG_INF("ACC ready (WHO_AM_I=0x%02X, XL 416 Hz +/-8g, G 104 Hz +/-250dps)", who);
 	return 0;
+}
+
+const char *accel_part(void)
+{
+	static char part[8];
+
+	if (s_who == 0) {
+		return "none";
+	}
+	if (s_who == 0x6B) {
+		return "ASM330LHHX";
+	}
+	snprintf(part, sizeof(part), "IMU%02X", s_who);
+	return part;
 }
 
 bool accel_available(void)

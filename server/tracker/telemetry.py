@@ -87,6 +87,7 @@ EXTRA_KEYS = {
     'fw':  'fw',                 # running firmware version, e.g. 0.4.12
     'bd':  'board',              # board the running build is for, e.g. v4.0p1+kline
     'fi':  'fota_inhibit',       # beside bd=: 1 = the build takes no updates
+    'hw':  'hw',                 # fitted parts, role:value joined by '/' (device row only)
     'mcc': 'mcc',
     'mnc': 'mnc',
     'lac': 'lac',
@@ -145,6 +146,9 @@ STICKY_KEYS = ('mcc', 'mnc', 'lac', 'cid', 'rat', 'fw')
 # What the firmware may call its board (Kconfig APP_BOARD_ID plus the fitted
 # interfaces): the column holds 32 characters and the database refuses more.
 BOARD_RE = re.compile(r'^[A-Za-z0-9._+-]{1,31}$')
+
+# The hardware string (hw=) is checked by device_events.hw_valid: the column
+# holds 128 characters and the database refuses more.
 
 # Fields that mean "right now" and must never be carried forward.
 PER_PACKET_KEYS = (
@@ -423,6 +427,16 @@ def _build_entry(data, device, ip, previous):
         board = firmware.image_board(device.get('imei'), entry['fw'])
     if board is not None:
         entry['board'] = board
+
+    # The fitted parts (hw=) are kept on the device row only, so there is
+    # nothing to carry forward here: a record that has none leaves it out.
+    hw = data.get('hw')
+    if hw is not None and not device_events.hw_valid(hw):
+        logs.app.warning('unusable hw=%r from %s', hw[:140],
+                         device.get('imei', '?'))
+        hw = None
+    if hw is not None:
+        entry['hw'] = hw
 
     for key in PER_PACKET_KEYS:
         if key in data:
@@ -821,11 +835,21 @@ def _update_journey(database, device, entry, log_id, powered_on):
                     (open_journey['id'],),
                 )
                 return
+        from_lat, from_lon = entry['latitude'], entry['longitude']
+        if _is_no_position(entry):
+            # A boot check-in has no position: start from the last real one.
+            donor = database.one(
+                'SELECT `latitude`, `longitude` FROM `log` WHERE `device_id` = %s '
+                'AND NOT (`latitude` = 0 AND `longitude` = 0) '
+                'ORDER BY `gsm_timestamp` DESC, `id` DESC LIMIT 1',
+                (device['id'],),
+            )
+            from_lat, from_lon = (donor['latitude'], donor['longitude']) \
+                if donor else (None, None)
         database.query(
             'INSERT INTO `journey` (`device_id`, `start_time`, `from_latitude`, '
             '`from_longitude`, `start_log_id`) VALUES (%s, %s, %s, %s, %s)',
-            (device['id'], entry['timestamp'], entry['latitude'],
-             entry['longitude'], log_id),
+            (device['id'], entry['timestamp'], from_lat, from_lon, log_id),
         )
         return
 
@@ -836,12 +860,29 @@ def _update_journey(database, device, entry, log_id, powered_on):
         return
 
     miles = _journey_miles(database, device['id'], open_journey['start_log_id'], log_id)
+    if _is_no_position(entry):
+        # Never record 0,0 as the destination: keep the previous to_*.
+        database.query(
+            'UPDATE `journey` SET `end_time` = %s, `end_log_id` = %s, '
+            '`miles` = %s WHERE `id` = %s',
+            (entry['timestamp'], log_id, miles, open_journey['id']),
+        )
+        return
     database.query(
         'UPDATE `journey` SET `end_time` = %s, `to_latitude` = %s, '
         '`to_longitude` = %s, `end_log_id` = %s, `miles` = %s WHERE `id` = %s',
         (entry['timestamp'], entry['latitude'], entry['longitude'], log_id,
          miles, open_journey['id']),
     )
+
+
+def _is_no_position(entry):
+    """True when the coordinates are exactly 0,0 (a boot check-in)."""
+    try:
+        return (float(entry['latitude']) == 0.0
+                and float(entry['longitude']) == 0.0)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _journey_miles(database, device_id, start_log_id, end_log_id):
@@ -1256,6 +1297,33 @@ def _note_versions(database, device, entry):
         device['board'] = board
 
 
+def _note_hardware(database, device, entry):
+    """Keep the device row's hardware string at what its newest live record
+    says.  Written only when a record carries a valid one that differs: a
+    record without hw= (every record but the first after a boot) never blanks
+    it.  A change from a value already held is an event naming the roles that
+    changed; the first value ever is an event too.  The event's key is the
+    value and the record's time, so the same record seen again adds nothing."""
+    hw = entry.get('hw')
+    if hw is None:
+        return
+    hw = device_events.hw_merge(hw, device.get('hw'))
+    if hw == device.get('hw'):
+        return
+    previous = device.get('hw')
+    database.query('UPDATE `device` SET `hw` = %s WHERE `id` = %s',
+                   (hw, device['id']))
+    device['hw'] = hw
+    try:
+        text = device_events.hardware_text(hw, previous)
+        if text:
+            device_events.record(
+                database, device['id'], 'other', text, entry['timestamp'],
+                device_events.hw_ref(hw, entry['gsm_timestamp']))
+    except Exception:
+        logs.app.exception('device event failed for %s', device.get('imei'))
+
+
 # A change older than a week was lost in a backlog; the record's own age is
 # bounded the same way.
 BACKUP_AGE_MAX = RECORD_AGE_MAX
@@ -1510,6 +1578,12 @@ def process_record(data, device, ip, database=None):
             _note_versions(database, device, entry)
         except Exception:
             logs.app.exception('version update failed for %s', device.get('imei'))
+
+    if not history:
+        try:
+            _note_hardware(database, device, entry)
+        except Exception:
+            logs.app.exception('hardware update failed for %s', device.get('imei'))
 
     if 'tunables_built' in data and not history:
         try:

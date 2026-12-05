@@ -923,3 +923,86 @@ def test_a_refused_config_is_no_event(client, web, bearer):
 def test_an_event_that_cannot_be_written_does_not_fail_the_config(client, web, bearer):
     web.broken = True
     assert post(client, '/config', bearer, int=900).get_json() == {'status': 'ok'}
+
+
+# -- the hardware on the device row (hw=) ---------------------------------------------------
+
+HW_OLD = 'pm:INA228/imu:ASM330LHHX/mfw:2.0.4'
+HW_NEW = 'pm:INA238/imu:ASM330LHHX/mfw:2.0.4'
+
+
+def hw_entry(hw=HW_NEW):
+    entry = version_entry()
+    entry['hw'] = hw
+    return entry
+
+
+def test_the_first_hardware_is_stored_and_recorded():
+    handle = Handle()
+    device = {'id': 1, 'imei': IMEI, 'hw': None}
+    telemetry._note_hardware(handle, device, hw_entry())
+    assert device['hw'] == HW_NEW
+    assert handle.other_writes() == [('UPDATE `device` SET `hw` = %s WHERE `id` = %s', (HW_NEW, 1))]
+    assert [(e[0], e[1], e[2]) for e in handle.events] == [
+        ('other', 'Hardware: pm INA238, imu ASM330LHHX, mfw 2.0.4', '2026-11-04 12:02:00')]
+    assert handle.events[0][3].startswith('hw:') and handle.events[0][3].endswith(GSM)
+    assert HW_NEW not in handle.events[0][3]                       # a hash: the key stays inside 96
+
+
+def test_a_changed_part_is_an_event_naming_it():
+    handle = Handle()
+    device = {'id': 1, 'imei': IMEI, 'hw': HW_OLD}
+    telemetry._note_hardware(handle, device, hw_entry())
+    assert texts(handle) == ['Hardware changed: pm INA228 -> INA238']
+    assert device['hw'] == HW_NEW
+
+
+def test_the_same_record_again_has_the_same_key():
+    handle = Handle()
+    telemetry._note_hardware(handle, {'id': 1, 'hw': HW_OLD}, hw_entry())
+    telemetry._note_hardware(handle, {'id': 1, 'hw': HW_OLD}, hw_entry())
+    assert len({e[3] for e in handle.events}) == 1                 # the table's unique key drops the second
+
+
+def test_the_same_hardware_writes_nothing():
+    handle = Handle()
+    telemetry._note_hardware(handle, {'id': 1, 'hw': HW_NEW}, hw_entry())
+    assert handle.writes == []
+
+
+def test_a_record_without_hardware_never_blanks_it():
+    handle = Handle()
+    device = {'id': 1, 'hw': HW_NEW}
+    telemetry._note_hardware(handle, device, version_entry())
+    assert handle.writes == [] and device['hw'] == HW_NEW
+
+
+def test_a_hardware_event_that_cannot_be_written_still_stores_it():
+    handle = Handle(broken=True)
+    device = {'id': 1, 'imei': IMEI, 'hw': HW_OLD}
+    telemetry._note_hardware(handle, device, hw_entry())
+    assert device['hw'] == HW_NEW
+    assert len(handle.other_writes()) == 1
+
+
+def test_a_live_record_stores_hardware_and_a_late_one_does_not():
+    handle = Handle()
+    device = dict(DEV, hw=HW_OLD)
+    process(handle, device, record(0, 51.5, -0.1, 0, extras=',fw=0.4.97,bd=v4.0p1+kline,hw=' + HW_NEW))
+    assert device['hw'] == HW_NEW
+    assert texts(handle) == ['Hardware changed: pm INA228 -> INA238']
+
+    late = Handle()
+    device = dict(DEV, hw=HW_OLD)
+    process(late, device, record(0, 51.5, -0.1, 0, extras=',age=7200,hw=' + HW_NEW))
+    assert device['hw'] == HW_OLD
+    assert not any('SET `hw`' in w[0] for w in late.writes)
+
+
+def test_an_unusable_hw_is_dropped_but_the_record_is_kept():
+    handle = Handle()
+    device = dict(DEV, hw=HW_OLD)
+    process(handle, device, record(0, 51.5, -0.1, 0, extras=',hw=pm:IN A238'))
+    assert device['hw'] == HW_OLD
+    assert any(w[0].startswith('INSERT INTO `log`') for w in handle.writes)
+    assert not any('SET `hw`' in w[0] for w in handle.writes)

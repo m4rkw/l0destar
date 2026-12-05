@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.147
+
+### A restart is never silent
+A boot, and a key-on that cannot get a fix, now report without one. A unit that restarted with the key on and no sky view used to send nothing until a fix or a reset.
+- `APP_BOOT_CHECKIN` (default y): one record straight after the network is up, before the receiver starts, as a stale (`cl=1`) record from the last position, carrying `fw=`/`bd=`/`hw=`/`rst=`. Queued if there is no network yet.
+- `APP_KEYON_NOFIX_SEND_S` (default 300, 0 = off): key on and no fix for that long sends a record from the last position and carries on (engine off goes to ignition sleep, which also reports without a position).
+- `APP_LAST_POSITION` (default y): the last good position is kept in RAM across software, watchdog and fatal-error resets (including update installs), not power loss. Never treated as a fix. With none stored a record carries 0,0, never empty fields.
+- Status: builds for v5.0p2, v4.0p2 and v3.4; host-tested decision logic; not run on hardware.
+
+### No low-battery lockout on the crank
+A key wake that read the rail mid-crank (8-10 V) locked out, dropping the modem and the GNSS backup supply as the drive started. A low reading on a key wake now locks out only if the rail stays under the power-off level for 3 s.
+- Status: built; not run on hardware.
+
+### INA238 as well as INA228
+The battery monitor is identified at boot by its DEVICE_ID, so a board can carry either chip.
+- INA238 VBUS read as 16 bits at 3.125 mV; INA228 unchanged (20 bits, 195.3125 uV).
+- Boot line names the chip found; any other die ID fails init as before. Messages before identification, and the not-responding alert, say INA2x8.
+- Status: builds; not run on an INA238.
+
+### The board's chips in the telemetry
+The unit reports the parts it carries as `hw=` beside `fw=`/`bd=`, e.g. `hw=pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4`.
+- Tokens `pm` battery monitor, `imu`, `fl` flash JEDEC ID, `gn` GNSS (`int` for the SiP's), `io` expander, `mfw` modem firmware; each is what the driver already read at boot, no new bus traffic except one `AT%SHORTSWVER` after modem init.
+- A part the board lacks has no token; one that did not answer is `none`. A part not yet heard from (receiver version, flash behind a down CAN rail) is left out and the string is sent again on the record after it changes.
+- Sent with `fw=` on the first record after boot and on a settings sync; `config` replies with `hw=` as a second message; Traccar units send `hardware`.
+- Status: builds on v3.3, v4.0p2 and v5.0p2; host-tested; not run on hardware.
+
 ## 0.4.144
 
 ### Parked wakes: less left running

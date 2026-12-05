@@ -13,5 +13,8 @@ void reboot_now(void)
         data_send_logs(RESPONSE_TIMEOUT_MS, 4);
         databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_REBOOT_MS, NULL);
     }
+    /* A fix not yet sent (an update found at boot) is still the position the
+     * next boot's check-in should carry. */
+    lastpos_settle();
     sys_reboot(SYS_REBOOT_COLD);
 }
