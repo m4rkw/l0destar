@@ -38,40 +38,40 @@ yourself rather than taking them on trust.
 
 | Item | Test | Result | Notes |
 |---------|------|--------|-------|
-| Input stage | 12V input reverse polarity | NOT TESTED | |
-| Input stage | 12V ignition input reverse polarity | NOT TESTED | |
-| Input stage | S2Q2 stays off while VBOOST is up, no backup current into a cut car supply | NOT TESTED | |
-| Input stage | Car current still passes through the S2Q2 body diode when PP12VP is below the car rail | NOT TESTED | |
-| INA238 | Voltage reading function | NOT TESTED | |
-| Ignition presence | Ignition sense 3.3v signal | NOT TESTED | |
-| LT8609 | 4.2V output | NOT TESTED | |
-| LT8609 | UVLO thresholds | NOT TESTED | |
-| MCU OVP | 4.2V passes through at nominal voltage | NOT TESTED | S11Q1 on, S12TP2 ≈ the buck output at S6C5 |
-| MCU OVP | Cuts off when the buck output (S6C5) is driven above ~5V | NOT TESTED | Trip ≈ 4.95V, release ≈ 4.80V (calculated, see below) |
-| MCU OVP | Scope trigger on VBAT rail, should never peak above abs max (~5.5V) during overvoltage condition | NOT TESTED | |
-| GPS auxiliary 3.3V rail | Switches on enable signal | NOT TESTED | |
-| CAN auxiliary 3.3V rail | Switches on CAN-enable signal | NOT TESTED | |
-| K-line auxiliary 3.3V rail | Switches on K-enable signal | NOT TESTED | |
-| K-line auxiliary 12V rail | Switches on K-enable signal | NOT TESTED | |
-| Backup | Boost enables when the car rail falls below ~10.06V | NOT TESTED | |
-| Backup | Boost disables when the car rail returns above ~11V | NOT TESTED | Depends on the cell voltage, see below |
-| Backup | 9.6V at S19C14/S19C15 | NOT TESTED | 1.202V x (1 + 909k/130k) |
-| Backup | Boost load step and Bode | NOT TESTED | Compensation is the datasheet 2xAA example, not tuned |
-| Backup | No brownout at handover or during LTE TX bursts on the cell | NOT TESTED | |
-| Backup | No current ever flows into the cell | NOT TESTED | |
-| Backup | BACKUP\_PWR high on backup, low with the car present or no cell fitted | NOT TESTED | |
-| Backup | Sleeping tracker wakes on BACKUP\_PWR | NOT TESTED | |
-| Backup | Parked drain from the car with the cell fitted | NOT TESTED | |
-| AIO | AIO1/AIO2 sink a relay coil, off while the MCU pin is high-Z | NOT TESTED | |
-| GPIO expander | Responds at I2C 0x20 | NOT TESTED | |
-| Accelerometer | Operates while awake | NOT TESTED | |
-| Accelerometer | Wake on motion | NOT TESTED | |
-| GPS antenna bias tee | Obtains GPS signal | NOT TESTED | |
-| K-wire | K wire connectivity | NOT TESTED | |
-| CAN | Connectivity | NOT TESTED | |
-| CAN standby via XSTBY signal | Low standby current | NOT TESTED | |
-| Board | Quiescent current, GNSS backup supply off | | |
-| Board | Quiescent current, GNSS backup supply on | | Reduces the TTFF from 17s to around 3s |
+| Input stage | 12V input reverse polarity | PASSED | |
+| Input stage | 12V ignition input reverse polarity | PASSED | |
+| Input stage | S2Q2 stays off while VBOOST is up, no backup current into a cut car supply | PASSED | |
+| Input stage | Car current still passes through the S2Q2 body diode when PP12VP is below the car rail | PASSED | |
+| INA238 | Voltage reading function | PASSED | |
+| Ignition presence | Ignition sense 3.3v signal | PASSED | |
+| LT8609 | 4.2V output | PASSED | |
+| LT8609 | UVLO thresholds | PASSED | |
+| MCU OVP | 4.2V passes through at nominal voltage | PASSED | S11Q1 on, S12TP2 ≈ the buck output at S6C5 |
+| MCU OVP | Cuts off when the buck output (S6C5) is driven above ~5V | PASSED | Trip ≈ 4.95V, release ≈ 4.80V (calculated, see below) |
+| MCU OVP | Scope trigger on VBAT rail, should never peak above abs max (~5.5V) during overvoltage condition | PASSED | |
+| GPS auxiliary 3.3V rail | Switches on enable signal | PASSED | |
+| CAN auxiliary 3.3V rail | Switches on CAN-enable signal | PASSED | |
+| K-line auxiliary 3.3V rail | Switches on K-enable signal | PASSED | |
+| K-line auxiliary 12V rail | Switches on K-enable signal | PASSED | |
+| Backup | Boost enables when the car rail falls below ~10.06V | PASSED | |
+| Backup | Boost disables when the car rail returns above ~11V | PASSED | Depends on the cell voltage, see below |
+| Backup | 9.6V at S19C14/S19C15 | PASSED | 1.202V x (1 + 909k/130k) |
+| Backup | Boost load step and Bode | PASSED | Compensation is the datasheet 2xAA example, not tuned |
+| Backup | No brownout at handover or during LTE TX bursts on the cell | PASSED | |
+| Backup | No current ever flows into the cell | PASSED | |
+| Backup | BACKUP\_PWR high on backup, low with the car present or no cell fitted | PASSED | |
+| Backup | Sleeping tracker wakes on BACKUP\_PWR | PASSED | |
+| Backup | Parked drain from the car with the cell fitted | PASSED | |
+| AIO | AIO1/AIO2 sink a relay coil, off while the MCU pin is high-Z | PASSED | |
+| GPIO expander | Responds at I2C 0x20 | PASSED | |
+| Accelerometer | Operates while awake | PASSED | |
+| Accelerometer | Wake on motion | PASSED | |
+| GPS antenna bias tee | Obtains GPS signal | PASSED | |
+| K-wire | K wire connectivity | PASSED | |
+| CAN | Connectivity | PASSED | |
+| CAN standby via XSTBY signal | Low standby current | PASSED | |
+| Board | Quiescent current, GNSS backup supply off | 36uA | |
+| Board | Quiescent current, GNSS backup supply on | 60.1uA | Reduces the TTFF from 17s to around 3s |
 
 Note: the GNSS backup supply can be configured to enable on the first drive of a
 day and then disable after a specific time (eg midnight) in order to conserve
@@ -593,3 +593,12 @@ buck enable divider. Quantities are per board.
 | Optional | 243K 0402 anti-sulfur resistor | 1 | 0402 243K 1% ANTI-SULFUR AEC-Q200 | [MCMR04X2433FTL](https://uk.farnell.com/multicomp-pro/mcmr04x2433ftl/res-243k-1-0-0625w-0402-ceramic/dp/2072824) | Buck enable divider: S6R5 |
 | Optional | 3.92M 1% resistor | 1 | 0402 3.92M 1% | [CRCW04023M92FKED](https://uk.farnell.com/vishay/crcw04023m92fked/res-3m92-1-0-063w-0402-thick-film/dp/2141113) | Buck enable divider: S6R6 |
 
+## Images
+
+![l0destar board](images/pcb0.png)
+![l0destar board](images/pcb1.png)
+![l0destar board](images/pcb2.png)
+![l0destar board](images/pcb3.png)
+![l0destar board](images/pcb4.png)
+![l0destar board](images/pcb5.png)
+![l0destar board](images/pcb6.png)
