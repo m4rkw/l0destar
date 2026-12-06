@@ -2,7 +2,7 @@
 
 ## Overview
 
-**NOTE: THIS HAS NOT BEEN TESTED, USE AT YOUR OWN RISK**
+**NOTE: THIS HAS NOT BEEN INDEPENDENTLY TESTED, USE AT YOUR OWN RISK**
 
 - This is a prototype l0destar vehicle tracker PCB designed to be
   hand-solderable (hot air required)
