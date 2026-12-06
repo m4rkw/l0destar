@@ -591,3 +591,12 @@ buck enable divider. Quantities are per board.
 | Optional | 243K 0402 anti-sulfur resistor | 1 | 0402 243K 1% ANTI-SULFUR AEC-Q200 | [MCMR04X2433FTL](https://uk.farnell.com/multicomp-pro/mcmr04x2433ftl/res-243k-1-0-0625w-0402-ceramic/dp/2072824) | Buck enable divider: S6R5 |
 | Optional | 3.92M 1% resistor | 1 | 0402 3.92M 1% | [CRCW04023M92FKED](https://uk.farnell.com/vishay/crcw04023m92fked/res-3m92-1-0-063w-0402-thick-film/dp/2141113) | Buck enable divider: S6R6 |
 
+## Images
+
+![l0destar board](images/pcb0.png)
+![l0destar board](images/pcb1.png)
+![l0destar board](images/pcb2.png)
+![l0destar board](images/pcb3.png)
+![l0destar board](images/pcb4.png)
+![l0destar board](images/pcb5.png)
+![l0destar board](images/pcb6.png)

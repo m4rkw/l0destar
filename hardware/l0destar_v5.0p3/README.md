@@ -538,3 +538,10 @@ on which interfaces are fitted. Quantities are per board.
 | K-wire | 15V Zener diode | 1 | BZX84C15 | [BZX84C15](https://uk.farnell.com/multicomp-pro/bzx84c15/zener-diode-0-3w-15v-sot-23/dp/2675186) | S7Q1 Vgs clamp |
 | K-wire | Reverse-blocking load switch | 1 | Active high 3.3v load switch with reverse blocking | [SiP32431DR3-T1GE3](https://www.ebay.co.uk/itm/178539837620) | |
 
+## Images
+
+![l0destar board](images/pcb1.png)
+![l0destar board](images/pcb2.png)
+![l0destar board](images/pcb3.png)
+![l0destar board](images/pcb4.png)
+![l0destar board](images/pcb5.png)
