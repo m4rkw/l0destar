@@ -3,6 +3,10 @@
 Changes to the PCB designs over time, newest first. Boards no longer in the
 tree are noted where they were removed.
 
+## 06/12/2026
+
+- added v5.0p2 and v5.0p3 prototypes
+
 ## 04/10/2026
 
 - Added battery backup v1.1 to address the problems found in v1.0

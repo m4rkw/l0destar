@@ -274,7 +274,7 @@ thing that uses it. Use genuine branded cells from a reputable source.
 | S6C5 | 22uF capacitor | 0805 >= 10V 20% X7R | [GMC21X7R226M10NT](https://www.digikey.co.uk/en/products/detail/cal-chip-electronics-inc/GMC21X7R226M10NT/22461324) | |
 | S6C8 | 100nF capacitor | 0402 >= 50V 10% X7R | [GRM155R71H104KE14D](https://uk.farnell.com/murata/grm155r71h104ke14d/cap-0-1-f-50v-10-x7r-0402/dp/2611912) | |
 | S6R1 | Oscillator frequency resistor | 0402 18.2K 1% | [RC0402FR-0718K2L](https://uk.farnell.com/yageo/rc0402fr-0718k2l/res-18k2-1-0-0625w-0402-thick/dp/3495542) | 18.2K == 2MHz |
-| S6R2 | Output voltage divider resistor (bottom) | 0402 360K 1% | Any 0402 360K 1% | VOUT == 0.782V x (1 + S6R3/S6R2) == 3.61V, sets output voltage, keep 1% |
+| S6R2 | Output voltage divider resistor (bottom) | 0402 360K 1% ANTI-SULFUR AEC-Q200 | [AF0402FR-07360KL](https://www.findchips.com/detail/af0402fr-07360kl/YAGEO-Corporation) | VOUT == 0.782V x (1 + S6R3/S6R2) == 3.61V, sets output voltage, keep 1%, anti-sulfur AEC-Q200 recommended |
 | S6R3 | Output voltage divider resistor (top) | 0402 1.3M 1% | Any 0402 1.3M 1% | Sets output voltage, keep 1%. Top of the divider: if it fails open the buck runs to its ceiling and the OVP stage has to catch it (not available in anti-sulfur at this value) |
 | S6R4 | Buck enable jumper | 0402 0R | Any 0402 0R jumper | Ties EN to VIN. Replace with 1M if fitting the optional enable divider - see note below |
 | S6R5 | Enable voltage divider resistor | DNP | - | **Optional** - see note below |
@@ -498,7 +498,7 @@ buck enable divider. Quantities are per board.
 | All | 150K 0402 resistor | 1 | 0402 150K 5% | Any 0402 150K 5% | Ignition divider S4R2 |
 | All | 100K 0402 resistor | 10 | 0402 100K 5% | [MCPWR02FTEP1003A](https://uk.farnell.com/multicomp-pro/mcpwr02ftep1003a/res-100k-1-thick-film-0402/dp/4538624) | |
 | All | 470K 0402 resistor | 1 | 0402 470K 5% | Any 0402 470K 5% | Ignition divider S4R1 |
-| All | 360K 0402 resistor | 1 | 0402 360K 1% | Any 0402 360K 1% | VOUT == 0.782V x (1 + S6R3/S6R2) == 3.61V, keep 1% |
+| All | 360K 0402 anti-sulfur resistor | 1 | 0402 360K 1% ANTI-SULFUR AEC-Q200 | [AF0402FR-07360KL](https://www.findchips.com/detail/af0402fr-07360kl/YAGEO-Corporation) | VOUT == 0.782V x (1 + S6R3/S6R2) == 3.61V, keep 1%, anti-sulfur AEC-Q200 recommended |
 | All | 1M 0402 resistor 1% | 2 | 0402 1M 1% | [ERJ2RKF1004X](https://uk.farnell.com/panasonic/erj2rkf1004x/res-1m-1-0-1w-0402-thick-film/dp/2302957) | |
 | All | 1M 0402 resistor 5% | 3 | 0402 1M 5% | [ERJ2RKF1004X](https://uk.farnell.com/panasonic/erj2rkf1004x/res-1m-1-0-1w-0402-thick-film/dp/2302957) | |
 | All | 1M 0402 anti-sulfur resistor | 1 | 0402 1M 1% ANTI-SULFUR AEC-Q200 | [AF0402FR-071ML](https://uk.farnell.com/yageo/af0402fr-071ml/res-1m-1-0-063w-thick-film-0402/dp/4148383) | OVP trip point (S11R5), keep 1%, anti-sulfur AEC-Q200 recommended |

@@ -2377,7 +2377,7 @@
 				)
 			)
 		)
-		(property "Value" "0402 360K 1%"
+		(property "Value" "0402 360K 1% ANTI-SULFUR AEC-Q200"
 			(at 133.35 85.09 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2398,7 +2398,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://uk.farnell.com/multicomp-pro/mcmr04x2263ftl/res-226k-1-0-0625w-0402-ceramic/dp/2072796"
+		(property "Datasheet" "https://www.mouser.com/datasheet/2/447/PYu_AF_51_RoHS_L_9-3313447.pdf"
 			(at 154.94 79.375 0)
 			(hide yes)
 			(show_name no)
@@ -2420,7 +2420,7 @@
 				)
 			)
 		)
-		(property "Manufacturer_Part_Number" "MCMR04X2263FTL"
+		(property "Manufacturer_Part_Number" "AF0402FR-07360KL"
 			(at 154.94 79.375 0)
 			(hide yes)
 			(show_name no)
@@ -2432,7 +2432,7 @@
 				(justify left top)
 			)
 		)
-		(property "Manufacturer_Name" "Multicomp Pro"
+		(property "Manufacturer_Name" "Yageo"
 			(at 154.94 79.375 0)
 			(hide yes)
 			(show_name no)
