@@ -1,0 +1,130 @@
+# Feature callouts for the front (F.Cu) board photo. Render with:
+#   python3 ../tools/board_features.py features_front.yaml --check
+#
+# Each feature: refs (designators, grouped into one callout), label (first line
+# bold, "\n" for a second line), optional side (left/right/top/bottom), optional
+# offset [dx_mm, dy_mm] to nudge the anchor, or at [x_mm, y_mm] to place it by
+# hand in PCB coordinates. The back is in features_back.yaml.
+
+pcb: l0destar.kicad_pcb
+photo: images/pcb0.png
+output: images/features_front.png
+title: l0destar v5.0p2 - front
+subtitle: LTE-M / NB-IoT vehicle tracker carrier board for the nRF9151 Connect Kit, with integrated CR123A battery backup
+side: front
+auto_sides: [left, right, top, bottom]
+crop_pad_mm: 3
+crop_max_mm: {left: 5, right: 14, top: 3, bottom: 3}
+
+style:
+  board_width: 2000
+  font_size: 26
+  accent: "#ff6a00"
+
+features:
+  # ---- power input ----
+  - refs: [S1J1]
+    label: "Main connector\n8-pin Molex Micro-Fit 3.0: 12 V, ignition, GND, CAN H/L, K-wire, AIO1/AIO2"
+    side: left
+  - refs: [S2F1, S2F2]
+    label: "2 A fuses\n12 V live and ignition inputs"
+    side: left
+  - refs: [S2C1, S2C2, S2C3]
+    label: "Input capacitors\n2 x 47 µF 2220 + 10 µF 1210, 50 V X7R"
+    side: top
+  - refs: [S6U1]
+    label: "LT8609 buck converter\n12 V to 3.6 V for the Connect Kit"
+    side: bottom
+  - refs: [S6L1]
+    label: "2.2 µH inductor\nCoilcraft XFL4020"
+    side: top
+  - refs: [S6R4, S6R5, S6R6]
+    label: "Buck enable / UVLO\nS6R4 0R jumper by default, optional divider"
+    side: bottom
+  - refs: [S11Q1, S11U1, S11Q2, S11D1]
+    label: "3.6 V rail protection\nLM66100 ideal diode + over-voltage cut-off MOSFET"
+    side: left
+  - refs: [S11U2]
+    label: "ATL431 OVP reference\ntrip ≈ 4.95 V, release ≈ 4.8 V"
+    side: left
+  - refs: [S11C1, S11C2]
+    label: "3.6 V output capacitors\n2 x 47 µF 1210"
+    side: left
+  - refs: [S12TP1, S12TP2]
+    label: "Test points\nGND, 3.6 V protected"
+    side: left
+  - refs: [S1J4]
+    label: "3.6 V power out\n1.27 mm header to the Connect Kit battery input"
+    side: left
+
+  # ---- battery backup ----
+  - refs: [S18BT1]
+    label: "CR123A cell holder\nKeystone 1050, primary cell for backup power"
+    side: top
+
+  # ---- Connect Kit ----
+  - refs: [S1J3]
+    label: "nRF9151 Connect Kit socket\npins 21–40, 2.54 mm"
+    side: top
+    offset: [-16, 0]
+  - refs: [S1J2]
+    label: "nRF9151 Connect Kit socket\npins 1–20, 2.54 mm"
+    side: bottom
+    offset: [-16, 0]
+
+  # ---- sensing ----
+  - refs: [S3U1]
+    label: "INA238\nbattery voltage monitor, I²C"
+    side: top
+  - refs: [S8U1]
+    label: "ASM330LHH 6-axis IMU\nwake-on-motion accel + gyro"
+    side: bottom
+
+  # ---- CAN ----
+  - refs: [S9J1]
+    label: "CAN termination jumper\n120 Ω across CAN H/L"
+    side: left
+  - refs: [S9U2, S9Y1]
+    label: "MCP2518FD CAN FD controller\nSPI to the nRF9151, 40 MHz crystal"
+    side: right
+  - refs: [S7U2]
+    label: "CAN 3.3 V load switch\nCAN_ENABLE"
+    side: right
+
+  # ---- K-line ----
+  - refs: [S7U4, S7Q1]
+    label: "K-line 3.3 V load switch\nK_ENABLE"
+    side: bottom
+  - refs: [S7U3]
+    label: "ITS4060 12 V load switch\nswitched 12 V for the K-line transceiver"
+    side: top
+  - refs: [S10U1]
+    label: "TJA1027 K-line transceiver\nKWP2000, ISO 9141-2, KW1281"
+    side: bottom
+  - refs: [S10R3, S10D1]
+    label: "K-line pull-up\n510 Ω, 1 W, via 1N4148W from switched 12 V"
+    side: bottom
+
+  # ---- test points ----
+  - refs: [S12TP3, S12TP4, S12TP5, S12TP6, S12TP7, S16TP1]
+    label: "Rail test points\n3.3 V, GNSS, GNSS backup, CAN, K-line 3.3 V / 12 V"
+    side: right
+
+  # ---- RF ----
+  - refs: [S15J2]
+    label: "GNSS antenna, SMA\n3.3 V bias tee for active antennas"
+    side: right
+  - refs: [S15J4]
+    label: "LTE antenna, SMA"
+    side: right
+  - refs: [S15J3]
+    label: "LTE antenna, U.FL\nconnection to the Connect Kit"
+    side: right
+
+  # ---- misc ----
+  - refs: [S13D1, S13D2, S13D3]
+    label: "Status LEDs\n3 x red 0603"
+    side: right
+  - refs: [H4]
+    label: "M2 mounting holes\n4 places"
+    side: right

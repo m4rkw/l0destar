@@ -461,7 +461,6 @@ def choose_orientation(board: Board, quad, V, board_V, holes, force=None, mirror
     if mirror:
         x0, _, x1, _ = board.bbox
         corners = [(x0 + x1 - x, y) for x, y in corners]
-        corners = [corners[1], corners[0], corners[3], corners[2]]
     cands = []
     for rot in (0, 90, 180, 270):
         k = rot // 90
@@ -581,7 +580,6 @@ def register(board: Board, photo: Image.Image, cfg: dict, args) -> Registration:
             if mirror:
                 x0, _, x1, _ = board.bbox
                 corners = [(x0 + x1 - x, y) for x, y in corners]
-                corners = [corners[1], corners[0], corners[3], corners[2]]
             k = rot // 90
             corners = corners[k:] + corners[:k]
             H2 = homography(list(corners) + src, list(quad) + dst)

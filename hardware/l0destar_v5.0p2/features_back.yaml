@@ -1,0 +1,105 @@
+# Feature callouts for the back (B.Cu) board photo. Render with:
+#   python3 ../tools/board_features.py features_back.yaml --check
+#
+# side: back mirrors the PCB so that it registers against a photo of the
+# underside. See features_front.yaml for the field reference.
+
+pcb: l0destar.kicad_pcb
+photo: images/pcb1.png
+output: images/features_back.png
+title: l0destar v5.0p2 - back
+subtitle: Input protection, CR123A battery backup boost and switchover, AIO outputs, GNSS, SPI flash, CAN transceiver
+side: back
+auto_sides: [left, right, top, bottom]
+crop_pad_mm: 3
+crop_max_mm: {left: 5, right: 14, top: 3, bottom: 3}
+
+style:
+  board_width: 2000
+  font_size: 26
+  accent: "#ff6a00"
+
+features:
+  # ---- input protection ----
+  - refs: [S2Q2]
+    label: "Reverse polarity protection\nSQJ457EP P-channel MOSFET, 12 V live"
+    side: left
+  - refs: [S2Q1]
+    label: "Reverse polarity MOSFET\nSQ2361"
+    side: left
+  - refs: [S2D1, S2D3]
+    label: "Gate clamp Zeners\nBZX84C15"
+    side: left
+  - refs: [S2D2, S2D4, S10D2]
+    label: "TVS transient protection\nPTVS33VS1U, sized for ISO 7637-2 pulse 2a"
+    side: left
+  - refs: [S4Q1]
+    label: "Ignition presence sense\n2N7002, 470K/150K divider"
+    side: left
+
+  # ---- AIO ----
+  - refs: [S21Q1, S21Q2]
+    label: "AIO1/AIO2 low-side outputs\n2N7002, ~100 mA each"
+    side: left
+  - refs: [S21D1, S21D2]
+    label: "AIO TVS protection\nPTVS33VS1U, 33 V standoff"
+    side: left
+
+  # ---- battery backup ----
+  - refs: [S18F1]
+    label: "2 A cell fuse\n1206 slow blow"
+    side: bottom
+  - refs: [S18U1]
+    label: "Cell ideal diode\nLM66100, blocks charging"
+    side: bottom
+  - refs: [S19U5]
+    label: "LTC3122 boost converter\nCR123A to 9.6 V"
+    side: top
+  - refs: [S19L1]
+    label: "2.2 µH boost inductor\nCoilcraft XFL4020"
+    side: top
+  - refs: [S19C14, S19C15]
+    label: "Boost output capacitors\n2 x 10 µF 1210 50 V, soft termination"
+    side: top
+  - refs: [S20U1]
+    label: "TLV3012 switchover comparator\nboost on below ~10.06 V"
+    side: top
+  - refs: [S2D5, S2Q3]
+    label: "Backup OR-ing\nS1B diode onto PP12VP + SQ2361 clamp"
+    side: bottom
+
+  # ---- I/O ----
+  - refs: [S22U1]
+    label: "TCA6408A GPIO expander\nI²C 0x20, switched-rail state sensing"
+    side: top
+  - refs: [S17U1]
+    label: "MX25R6435F SPI flash\n64 Mbit (8 MB) for data buffering / config"
+    side: right
+
+  # ---- CAN ----
+  - refs: [S9U1]
+    label: "TCAN3414 CAN transceiver"
+    side: bottom
+  - refs: [S9D1]
+    label: "NUP2105L CAN ESD protection"
+    side: bottom
+  - refs: [S9FL1]
+    label: "CAN common-mode choke\nACT1210-101 (optional)"
+    side: bottom
+  - refs: [S9R3]
+    label: "CAN termination resistor\n120 Ω, in series with the S9J1 jumper"
+    side: bottom
+
+  # ---- GNSS ----
+  - refs: [S16U2]
+    label: "u-blox MAX-M10S GNSS module\nGPS, Galileo, GLONASS, BeiDou, QZSS"
+    side: right
+  - refs: [S16U1]
+    label: "GNSS 3.3 V load switch\nGNSS_ENABLE"
+    side: right
+  - refs: [S7U1]
+    label: "GNSS backup 3.3 V load switch\nfor GNSS hot starts"
+    side: right
+  - refs: [S15L1, S15FB1, S15R1]
+    label: "GNSS bias tee\n68 nH RF choke + ferrite + 15 Ω feed"
+    side: right
