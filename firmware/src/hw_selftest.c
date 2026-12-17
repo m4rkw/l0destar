@@ -128,10 +128,9 @@ int hw_selftest(void)
 		}
 	}
 
-	/* v5.0p2: the receiver's backup supply, checked as it was switched on.
+	/* v5.0p2/p3: the receiver's backup supply, checked as it was switched on.
 	 * Not cycled here: the receiver would lose what it keeps. */
-	if (IS_ENABLED(CONFIG_APP_BOARD_HAS_IO_EXPANDER) &&
-	    hw_gnss_backup_faulted()) {
+	if (PIN_BCKP_RAIL_ST >= 0 && hw_gnss_backup_faulted()) {
 		LOG_ERR("PP3V3_GNSS_BCKP: did not come up");
 		fails++;
 	}

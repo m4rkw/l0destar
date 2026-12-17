@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.149
+
+### v5.0p3 board support
+A profile for the v5.0p3 carrier board, which drops the I2C expander.
+- `CONFIG_APP_BOARD_L0DESTAR_V5_0P3` (board id `v5.0p3`): v5.0p2's options (receiver, backup supply, flash, `BACKUP_PWR`, low-side outputs, OBD mode 3) on the pin map read from the v5.0p3 KiCad PCB; in `board_test.sh`.
+- The GNSS rail and the receiver's backup supply are read from pins (`APP_PIN_GPS_RAIL_ST` 20, new `APP_PIN_BCKP_RAIL_ST` 15); the CAN and K rails have no sense on this board. `BACKUP_PWR` moves to pin 8.
+- `APP_BOARD_IGN_EXT_PULLUP` now defaults to n on v5.0p2 and v5.0p3 (no S4R3 on either board; the ignition sense uses the pulsed internal pull-up).
+- Status: builds on v5.0p3 and v5.0p2; host tests pass; not run on hardware.
+
 ## 0.4.147
 
 ### A restart is never silent

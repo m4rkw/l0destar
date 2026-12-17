@@ -42,6 +42,8 @@
 /* Switched-rail status sense inputs (v3.1+).  The 3.3V senses read high
  * while their rail is up; the 12V sense is inverted by a 2N7002 and reads
  * low while PP12V_K is up (CONFIG_APP_BOARD_RAIL_ST_12V_ACTIVE_LOW). */
+/* v5.0p3 has no expander: its senses are nRF pins again, the receiver's
+ * backup supply (APP_PIN_BCKP_RAIL_ST) among them. */
 /* On v5.0p2 they are ports of the I2C expander, with one more on the
  * receiver's backup supply, so these are "senses" and not necessarily nRF pins:
  * read them with hw_rail_sense_get(), never as a GPIO (io_exp_core.h). */
@@ -57,7 +59,7 @@
 #define PIN_CAN_RAIL_ST    CONFIG_APP_PIN_CAN_RAIL_ST
 #define PIN_K3V3_RAIL_ST   CONFIG_APP_PIN_K3V3_RAIL_ST
 #define PIN_K12V_RAIL_ST   CONFIG_APP_PIN_K12V_RAIL_ST
-#define PIN_BCKP_RAIL_ST   (-1)
+#define PIN_BCKP_RAIL_ST   CONFIG_APP_PIN_BCKP_RAIL_ST
 #endif
 
 /* v5.0p2: the expander's interrupt, the backup boost's enable signal and the
