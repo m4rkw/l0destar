@@ -831,6 +831,46 @@ config APP_NETWORK_SEARCH_TIMEOUT
 	  With the ignition on the search is not limited: the car is running,
 	  and the drive should be reported as soon as coverage returns.
 
+config APP_PARKED_DELIVERY_RETRY_S
+	int "Seconds a parked unit keeps retrying an unanswered backlog (0 = off)"
+	default 300
+	range 0 3600
+	help
+	  When the car parks, the backlog is delivered before the modem goes
+	  down.  On a weak cell the modem can stay registered while nothing is
+	  answered, and the ignition-off record then waited for the next timed
+	  report, up to an hour on.  With this set the radio is kept up after
+	  such a delivery and the backlog is sent again every
+	  APP_PARKED_DELIVERY_RETRY_SPACING_S, until it is answered or this many
+	  seconds have passed; then the modem goes down as before.  Losing the
+	  registration hands over to the APP_NETWORK_SEARCH_TIMEOUT handling.
+	  0 powers the modem down straight after the delivery.
+
+config APP_PARKED_DELIVERY_RETRY_SPACING_S
+	int "Seconds between those retries"
+	default 60
+	range 10 600
+	depends on APP_PARKED_DELIVERY_RETRY_S > 0
+
+config APP_PARKED_DELIVERY_BACKOFF_MIN
+	string "Minutes between the later attempts after that window (empty = none)"
+	default "10,15,15"
+	depends on APP_PARKED_DELIVERY_RETRY_S > 0
+	help
+	  When the retry window ends with records still unanswered, the modem
+	  goes down as before and the backlog is tried again later: each entry
+	  is the gap, in minutes, from the previous attempt (the first from the
+	  end of the window).  The default, with the 5 minute window, tries at
+	  15, 30 and 45 minutes after key-off.  Up to 6 entries; the list stops
+	  at the first one that is not a positive number, so "0" or "" turns it
+	  off.  Each attempt brings the modem up for one registration try (the
+	  usual registration wait, not the longer APP_NETWORK_SEARCH_TIMEOUT
+	  search), delivers the backlog only, and powers the modem down again.
+	  An attempt is dropped if it would fall within a minute of the timed
+	  report, and the schedule ends when the backlog is empty or at key-on.
+	  The timed report keeps its own countdown from key-off and is not
+	  moved by these attempts.
+
 config APP_NBIOT_PARKED_FALLBACK
 	bool "Let a parked unit fall back to NB-IoT where LTE-M does not reach"
 	default y

@@ -557,6 +557,14 @@ every reply straight after `gw=`: `le=1` (the default) lets them light, `le=0`
 keeps them all dark. The API sets it (`leds=<0|1>` in POST /api/1.0/command,
 not queued; `le` in /api/1.0/config).
 
+While `device.disable_unit` is set, the reply is only `1,<interval>,<movement_alarm>,du=1`
+(queued commands stay queued; installation mode takes precedence). The unit
+sends the line `F,off`, waits for the answer (4 tries at most), switches
+everything off and enters System OFF until it is reset. `F,off` clears the
+column, so it runs normally after the reset. Firmware that does not know `du=`
+ignores it. Set with `disable_unit=1` in POST /api/1.0/command (not queued) or
+`du` in /api/1.0/config.
+
 Two alerts are raised by the server when it stores a live record (never for
 backlog behind a newer one), and are not part of the reply. A *dropout*: ignition
 on in this record and the one before, and their `gsm_timestamp`s are

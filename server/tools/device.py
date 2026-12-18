@@ -139,6 +139,7 @@ def show(args):
             device.get('gnss_off_window', 0), device.get('gnss_off_hour_from', 0),
             device.get('gnss_off_hour_to', 7))),
         ('device LEDs', 'on' if device.get('leds', 1) else 'off'),
+        ('disable unit', 'pending' if device.get('disable_unit') else 'no'),
         ('dropout alert', 'off' if device.get('alert_dropout_s') == 0 else
          '%ds, priority %d' % (
              30 if device.get('alert_dropout_s') is None

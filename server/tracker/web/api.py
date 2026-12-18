@@ -59,6 +59,7 @@ SERVER_SIDE_SETTINGS = {
     'gnss_bk_hour_from': 'gnss_bk_hour_from',
     'gnss_bk_hour_to': 'gnss_bk_hour_to',
     'leds': 'leds',
+    'disable_unit': 'disable_unit',
     # Alerts the server raises from the records it stores; see ALERT_DEFAULTS.
     'alert_dropout_s': 'alert_dropout_s',
     'alert_dropout_priority': 'alert_dropout_priority',
@@ -96,6 +97,7 @@ CONFIG_FIELDS = {
     'gwbf': 'gnss_bk_hour_from',
     'gwbt': 'gnss_bk_hour_to',
     'le': 'leds',
+    'du': 'disable_unit',
     'alert_dropout_s': 'alert_dropout_s',
     'alert_dropout_priority': 'alert_dropout_priority',
     'alert_reset': 'alert_reset',
@@ -130,6 +132,7 @@ SETTING_RANGES = {
     'gnss_bk_hour_from': (0, 23),
     'gnss_bk_hour_to': (0, 23),
     'leds': (0, 1),
+    'disable_unit': (0, 1),
     'alert_dropout_s': (0, 3600),
     'alert_dropout_priority': (-2, 2),
     'alert_reset': (0, 1),

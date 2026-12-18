@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.150
+
+- A parked unit whose last delivery went unanswered with the modem still registered (a weak cell) now keeps the radio up and retries the backlog from the sleep loop, so the ignition-off record no longer waits for the next timed report. Builds and host tests pass; not run on hardware.
+  - `APP_PARKED_DELIVERY_RETRY_S` (default 300, 0 = off) is the window; `APP_PARKED_DELIVERY_RETRY_SPACING_S` (default 60) the spacing. Then the modem goes down as before.
+  - If the window ends with records still unanswered, the backlog is tried again, modem up for one registration try and down again, at 15, 30 and 45 minutes after key-off (`APP_PARKED_DELIVERY_BACKOFF_MIN`, default `10,15,15` gaps after the window; empty = none). The timed report stays on its own key-off countdown, an attempt within a minute of it is skipped, and the schedule ends when the backlog is empty or at key-on. One warning if the last attempt fails.
+- Disable unit: a `du=1` reply makes the unit confirm (`F,off`), switch everything off and enter System OFF until it is reset. Needs the server's `disable_unit` setting. Builds and host tests pass; not run on hardware.
+
 ## 0.4.149
 
 ### v5.0p3 board support

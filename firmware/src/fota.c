@@ -623,6 +623,9 @@ int fota_check(enum fota_ctx ctx)
     if (!s_forced && !s_boot_check) {
         return 0;   /* nothing pending — the common case, no traffic */
     }
+    if (disable_requested) {
+        return 0;   /* about to shut down */
+    }
     if (install_pending()) {
         return 0;   /* installation mode picks the image, for another board */
     }

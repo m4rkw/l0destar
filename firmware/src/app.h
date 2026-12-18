@@ -592,6 +592,7 @@ void        fota_report_failed(uint32_t staged);
 #endif
 
 void alert_enqueue(const char *msg, int priority);
+extern bool disable_requested;       /* a reply said du=1 (data.c) */
 int  alert_send(void);
 int  alert_send_standalone(void);
 extern int  alert_count;             /* waiting for a send */
