@@ -560,3 +560,5 @@ on which interfaces are fitted. Quantities are per board.
 ![l0destar board](images/pcb6.png)
 ![l0destar board](images/pcb7.png)
 ![l0destar board](images/pcb8.png)
+![l0destar board](images/features_front.png)
+![l0destar board](images/features_back.png)
