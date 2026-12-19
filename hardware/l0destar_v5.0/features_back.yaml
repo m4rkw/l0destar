@@ -5,9 +5,9 @@
 # underside. See features_front.yaml for the field reference.
 
 pcb: l0destar.kicad_pcb
-photo: images/pcb8.png
+photo: images/pcb7.png
 output: images/features_back.png
-title: l0destar v5.0p2 - back
+title: l0destar v5.0 - back
 subtitle: Input protection, CR123A battery backup boost and switchover, AIO outputs, GNSS, SPI flash, CAN transceiver
 side: back
 auto_sides: [left, right, top, bottom]
