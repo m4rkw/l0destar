@@ -9,6 +9,7 @@
 pcb: l0destar.kicad_pcb
 photo: images/pcb6.png
 output: images/features_front.png
+corners: [[324, 252], [2838, 251], [2832, 1585], [338, 1597]]  # manual: the shadow under the board fools edge detection
 title: l0destar v5.0 - front
 subtitle: LTE-M / NB-IoT vehicle tracker carrier board for the nRF9151 Connect Kit, with integrated CR123A battery backup
 side: front

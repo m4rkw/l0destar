@@ -35,7 +35,10 @@ the `.kicad_pcb` directly, so it does not need KiCad's Python bindings.
 
 If detection fails, pass the corners by hand:
 `--corners "x,y x,y x,y x,y"` (top-left, top-right, bottom-right, bottom-left,
-photo pixels).
+photo pixels), or put them in the config as
+`corners: [[x, y], [x, y], [x, y], [x, y]]`. Detection usually goes wrong at an
+edge where the board casts a shadow on the background; the corners printed by a
+normal run are a good starting point for the edges that did come out right.
 
 ### Config file
 

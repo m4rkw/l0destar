@@ -7,6 +7,7 @@
 pcb: l0destar.kicad_pcb
 photo: images/pcb7.png
 output: images/features_back.png
+corners: [[284, 252], [2891, 266], [2868, 1639], [298, 1643]]  # manual: the shadow under the board fools edge detection
 title: l0destar v5.0 - back
 subtitle: Input protection, CR123A battery backup boost and switchover, AIO outputs, GNSS, SPI flash, CAN transceiver
 side: back

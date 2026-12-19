@@ -552,8 +552,11 @@ class Registration:
 def register(board: Board, photo: Image.Image, cfg: dict, args) -> Registration:
     rgb = np.asarray(photo.convert("RGB"))
     V = rgb.max(axis=2).astype(float)
-    if args.corners:
-        vals = [float(t) for t in args.corners.replace(",", " ").split()]
+    corners = args.corners or cfg.get("corners")
+    if corners:
+        if not isinstance(corners, str):  # YAML list of [x, y] pairs
+            corners = " ".join(f"{x},{y}" for x, y in corners)
+        vals = [float(t) for t in corners.replace(",", " ").split()]
         quad = np.array(vals).reshape(4, 2)
         print("using manual board corners")
     else:
