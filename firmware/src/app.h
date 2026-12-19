@@ -580,6 +580,8 @@ void        fota_report_flush(void);   /* send that verdict once linked */
 bool        fota_report_pending(void); /* that verdict has not gone yet */
 /* 0 = no update, 1 = updating (reboots, does not return), <0 = check failed */
 int         fota_check(enum fota_ctx ctx);
+void        fota_key_note(bool on);    /* ignition level, for the driver cancel gesture */
+bool        fota_keyoff_service(void); /* key-off: settle, check; true = key back on */
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
 /* For installation mode (install.c), which updates to another board's image and
  * may touch no board GPIO doing it.  See fota.c. */

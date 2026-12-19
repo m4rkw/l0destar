@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.154
+
+- A pending update no longer starts, or reboots, while the car may be about to move. Host-tested / build-checked; not yet seen in the field.
+  - `APP_FOTA_KEYOFF_SETTLE_S` (default 300, 0 = start at key-off as before): the key (ignition line and engine running) must stay off this long first; the unit waits awake with the radio up, and drives on at once if the key returns. The manual `fota` command ignores it.
+  - A key-on during the download cancels it without a failure, back-off or alert; the update waits for the next key-off.
+  - A staged image is not rebooted into with the key on; the reboot waits for a settled key-off.
+  - Cancel from the driver's seat: turning the key on and off again within `APP_FOTA_CANCEL_CYCLE_S` (default 10, 0 = off), or on and leaving it, cancels a pending update. After a quick cycle nothing restarts it, whatever the server advertises, until a key-on longer than that has ended; a staged image stays staged and unrebooted. The manual `fota` command ignores it. Host-tested / build-checked only.
+
 ## 0.4.151
 
 - `hw=` now reports a backlog flash or I2C expander the board profile lacks as `fl:-` / `io:-`, so the server drops a part it kept from an earlier profile (a v5.0p3 bench unit still showed v5.0p2's expander). Host tests pass.

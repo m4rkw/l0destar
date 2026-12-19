@@ -45,6 +45,7 @@ BAUD=115200
 # id|menu label|Kconfig board select|flags (obd = ask which OBD interface;
 # both = CAN and K-wire can be fitted together: separate connector pins)
 BOARDS=(
+    "v5.0|l0destar v5.0  (on-board battery backup, no expander)|CONFIG_APP_BOARD_L0DESTAR_V5_0=y|obd,both"
     "v4.0|l0destar v4.0  (v3.4 + external MAX-M10S GNSS)|CONFIG_APP_BOARD_L0DESTAR_V4_0=y|obd,both"
     "v4.0p1|l0destar v4.0p1 (first v4.0 prototype)|CONFIG_APP_BOARD_L0DESTAR_V4_0P1=y|obd,both"
     "v5.0p2|l0destar v5.0p2 (on-board battery backup, GPIO expander)|CONFIG_APP_BOARD_L0DESTAR_V5_0P2=y|obd,both"

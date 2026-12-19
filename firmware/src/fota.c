@@ -129,6 +129,17 @@ static int64_t s_next_check_ms;   /* failure holdoff: no checks before this */
 static int     s_fail_count;
 static bool    s_forced;
 static bool    s_boot_check = true;   /* the one unconditional power-on check */
+static bool    s_manual;          /* `fota` command: no settle, no key guard */
+static bool    s_reboot_owed;     /* image staged, reboot held for the key */
+static uint32_t s_owed_ver;       /* ...and its version */
+static int64_t s_key_on_ms = -1;  /* last time the key / engine was seen on */
+/* Driver cancel gesture (fota_key_note): */
+static bool    s_cancelled;       /* quick key cycle: no update until a drive's key-off */
+static bool    s_ign_seen_on;     /* line level at the last note */
+static int64_t s_ign_on_ms;       /* when that key-on was first seen */
+static bool    s_gesture_armed;   /* an update was pending when it came on */
+static bool    s_long_logged;     /* "left on" cancel already said this key-on */
+static bool    s_dl_active;       /* download loop running (update known) */
 static bool    s_dl_init_done;
 static uint32_t s_alerted_ver;    /* version we've already reported stuck */
 static uint32_t s_announced_ver;  /* version we've already said we're fetching */
@@ -333,11 +344,92 @@ static bool battery_permits_update(void)
     return true;
 }
 
+/* -- driver cancel gesture --------------------------------------------------
+ * With an update pending at key-off (settling, downloading, or a staged reboot
+ * owed) the driver cancels it by (a) a quick key cycle — on and off again
+ * within APP_FOTA_CANCEL_CYCLE_S — or (b) turning the key on and leaving it.
+ * (b) is what the settle already does (nothing runs with the key on); it is
+ * only said.  (a) latches s_cancelled: fota_check() does nothing and
+ * fota_check_requested() says no, however often a reply re-advertises, until
+ * a key-on longer than the window ends, i.e. the next genuine key-off after
+ * a drive.  The manual `fota` command ignores all of it.  Fed the ignition
+ * line from the main loop and from the waits here; a cycle that fits wholly
+ * between two looks is not seen, and a late look only lengthens it. */
+static bool update_pending(void)
+{
+    return !IS_ENABLED(CONFIG_APP_FOTA_INHIBIT) && !s_manual &&
+           (s_forced || s_reboot_owed || s_dl_active);
+}
+
+void fota_key_note(bool on)
+{
+    int64_t win = (int64_t)CONFIG_APP_FOTA_CANCEL_CYCLE_S * 1000;
+    int64_t now = k_uptime_get();
+
+    if (win <= 0) {
+        return;
+    }
+    if (on && !s_ign_seen_on) {
+        s_ign_seen_on = true;
+        s_ign_on_ms = now;
+        s_gesture_armed = update_pending();
+        s_long_logged = false;
+    } else if (on) {
+        if (s_gesture_armed && !s_long_logged && now - s_ign_on_ms >= win) {
+            s_long_logged = true;
+            LOG_INF("update cancelled by key (left on)");
+        }
+    } else if (s_ign_seen_on) {
+        s_ign_seen_on = false;
+        if (now - s_ign_on_ms >= win) {
+            s_cancelled = false;   /* a drive, so this is a genuine key-off */
+        } else if (s_gesture_armed && update_pending() && !s_cancelled) {
+            s_cancelled = true;
+            LOG_INF("update cancelled by key (quick cycle)");
+        }
+    }
+}
+
 /* -- download -------------------------------------------------------------- */
-static int download_image(int64_t deadline)
+/* Key on, by the ignition line or an engine the voltage / ECU says is
+ * running (the engine can run with the sense line dropped out, cranking).
+ * Every sighting restarts the settle clock. */
+static bool key_on(void)
+{
+    battery_v = battery_read_voltage();
+    bool ign = ignition_read() == 0;
+
+    fota_key_note(ign);
+    if (ign || engine_is_running()) {
+        s_key_on_ms = k_uptime_get();
+        return true;
+    }
+    return false;
+}
+
+/* The key has stayed off for APP_FOTA_KEYOFF_SETTLE_S: the car is parked, not
+ * stopped in traffic.  A unit that never saw the key on since boot (a parked
+ * wake) counts as settled. */
+static bool key_settled(void)
+{
+    if (CONFIG_APP_FOTA_KEYOFF_SETTLE_S <= 0 || s_manual) {
+        return true;
+    }
+    if (key_on()) {
+        return false;
+    }
+    return s_key_on_ms < 0 || k_uptime_get() - s_key_on_ms >=
+           (int64_t)CONFIG_APP_FOTA_KEYOFF_SETTLE_S * 1000;
+}
+
+/* watch_key: give up with -ECANCELED the moment the key comes on. */
+static int download_image(int64_t deadline, bool watch_key)
 {
     if (k_uptime_get() >= deadline) {
         return -ETIMEDOUT;
+    }
+    if (watch_key && key_on()) {
+        return -ECANCELED;
     }
 
     int err;
@@ -367,8 +459,14 @@ static int download_image(int64_t deadline)
      * LTE-M, so wait in short slices and keep the watchdog fed, until the
      * deadline the caller shares across every attempt of this check. */
 
-    while (k_sem_take(&s_dl_done, K_SECONDS(5)) != 0) {
+    while (k_sem_take(&s_dl_done, K_SECONDS(1)) != 0) {
         watchdog_kick();
+        if (watch_key && key_on()) {
+            (void)fota_download_cancel();
+            (void)k_sem_take(&s_dl_done, K_SECONDS(30));
+            watchdog_kick();
+            return -ECANCELED;
+        }
         if (k_uptime_get() >= deadline) {
             LOG_ERR("download timed out (%ds budget)",
                     CONFIG_APP_FOTA_DOWNLOAD_TIMEOUT_S);
@@ -425,8 +523,10 @@ void fota_request_check(void)
     s_fail_count = 0;
     s_next_check_ms = 0;
 
-    /* Manual `fota` command: check now, even inside a failure holdoff. */
+    /* Manual `fota` command: check now, even inside a failure holdoff and
+     * whatever the key is doing — the operator is at the unit. */
     s_forced = true;
+    s_manual = true;
     s_next_check_ms = 0;
 }
 
@@ -466,7 +566,7 @@ void fota_notify_available(const char *ver)
 
 bool fota_check_requested(void)
 {
-    return s_forced;
+    return s_forced && (s_manual || !s_cancelled);
 }
 
 /* True while MCUboot is still waiting to be told this image works: it was
@@ -602,6 +702,46 @@ static void fail_backoff(void)
     s_fail_count++;
 }
 
+/* The image is staged for MCUboot: say so and reboot into it.  Never returns.
+ * Split from fota_check() so a reboot held for the key can be owed. */
+static void apply_staged(uint32_t available)
+{
+    char ver_str[16];
+
+    ver_str_of(available, ver_str, sizeof(ver_str));
+    LOG_INF("image staged — rebooting into %s", ver_str);
+
+    note_staged_attempt(available);
+
+    /* Tell the server before the radio goes down, twice over: the line is
+     * for the server's state machine (it now knows this device holds a
+     * staged image and can withhold the next one until it sees the version
+     * running), the alert is for a person.  The matching "updated to" alert
+     * is raised by fota_confirm_image() after the new image boots. */
+    char line[64];
+    snprintf(line, sizeof(line), "F,fota,staged,%s,%s", ver_str,
+             APP_VERSION_STRING);
+    data_send_line(line);
+
+    char msg[64];
+    snprintf(msg, sizeof(msg), "fota: %s -> %s, rebooting",
+             APP_VERSION_STRING, ver_str);
+    alert_enqueue(msg, 0);
+    alert_send_standalone();
+
+    /* The radio is still up: what the backlog holds goes now, since the RAM
+     * it is in does not survive the restart. */
+    if (CONFIG_APP_DATABUF_REBOOT_DRAIN_S > 0) {
+        data_send_logs(RESPONSE_TIMEOUT_MS, 4);
+        databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_REBOOT_MS, NULL);
+    }
+
+    led_all_off();
+    modem_power_off();
+    k_msleep(200);
+    reboot_now();
+}
+
 int fota_check(enum fota_ctx ctx)
 {
     bool gnss_stopped = false;
@@ -620,8 +760,11 @@ int fota_check(enum fota_ctx ctx)
         return 0;
     }
 
-    if (!s_forced && !s_boot_check) {
+    if (!s_forced && !s_boot_check && !s_reboot_owed) {
         return 0;   /* nothing pending — the common case, no traffic */
+    }
+    if (s_cancelled && !s_manual) {
+        return 0;   /* cancelled by a quick key cycle (fota_key_note) */
     }
     if (disable_requested) {
         return 0;   /* about to shut down */
@@ -629,7 +772,7 @@ int fota_check(enum fota_ctx ctx)
     if (install_pending()) {
         return 0;   /* installation mode picks the image, for another board */
     }
-    if (!s_forced && ignition_read() == 0) {
+    if (!s_forced && !s_reboot_owed && ignition_read() == 0) {
         /* Only the power-on check is pending, and the key is on.  A download
          * stops GNSS and telemetry for minutes and ends in a reboot, and a
          * reset on the road would otherwise start one wherever the car is:
@@ -644,6 +787,18 @@ int fota_check(enum fota_ctx ctx)
             LOG_INF("key on — the power-on update check waits for key-off");
         }
         return 0;
+    }
+    /* An update stops GNSS and telemetry for minutes and ends in a reboot, so
+     * it only starts, and only reboots, once the key has stayed off long
+     * enough to be sure the car is parked and not stopped in traffic
+     * (2026-12-19: started 2 min after a stop, car driven off mid-download,
+     * rebooted at speed).  The check stays pending until then. */
+    if (!key_settled()) {
+        return 0;
+    }
+    if (s_reboot_owed) {
+        apply_staged(s_owed_ver);
+        return 1;   /* not reached */
     }
     if (FOTA_HOST[0] == '\0') {
         /* A Traccar build with no APP_FOTA_HOST, say: nowhere to ask, so
@@ -670,8 +825,12 @@ int fota_check(enum fota_ctx ctx)
         return -ENETDOWN;
     }
 
+    bool was_boot = s_boot_check;
+    bool manual = s_manual;
+
     s_forced = false;
     s_boot_check = false;
+    s_manual = false;
 
     LOG_INF("checking for updates (running %s)", APP_VERSION_STRING);
     watchdog_kick();
@@ -854,10 +1013,14 @@ int fota_check(enum fota_ctx ctx)
         k_uptime_get() + (int64_t)CONFIG_APP_FOTA_DOWNLOAD_TIMEOUT_S * 1000;
 
     int attempts = 0;
+    s_dl_active = true;
     for (int attempt = 1; attempt <= FOTA_DL_ATTEMPTS; attempt++) {
         attempts = attempt;
-        err = download_image(budget_end);
+        err = download_image(budget_end, !manual);
         if (err == 0) {
+            break;
+        }
+        if (err == -ECANCELED) {
             break;
         }
         LOG_WRN("download attempt %d/%d failed: %d (cause %d)",
@@ -885,8 +1048,29 @@ int fota_check(enum fota_ctx ctx)
             for (int waited = 0; waited < FOTA_DL_RETRY_DELAY_S; waited++) {
                 k_sleep(K_SECONDS(1));
                 watchdog_kick();
+                if (!manual && key_on()) {
+                    err = -ECANCELED;
+                    break;
+                }
+            }
+            if (err == -ECANCELED) {
+                break;
             }
         }
+    }
+
+    s_dl_active = false;
+
+    if (err == -ECANCELED) {
+        /* The key came on: the car is about to move.  Not a failure — no
+         * back-off, no alert, no attempt counted.  An update is known to
+         * exist now, so it stays pending (forced) for the next key-off that
+         * settles; a driver cancel is said by fota_key_note, once. */
+        s_forced = true;
+        s_boot_check = was_boot;
+        led_idle();
+        if (gnss_stopped) gnss_resume();
+        return err;
     }
 
     if (err) {
@@ -921,39 +1105,80 @@ int fota_check(enum fota_ctx ctx)
     s_nbiot_defers = 0;
 
     s_fail_count = 0;
-    LOG_INF("image staged — rebooting into %s", ver_str);
 
-    note_staged_attempt(available);
-
-    /* Tell the server before the radio goes down, twice over: the line is
-     * for the server's state machine (it now knows this device holds a
-     * staged image and can withhold the next one until it sees the version
-     * running), the alert is for a person.  The matching "updated to" alert
-     * is raised by fota_confirm_image() after the new image boots. */
-    char line[64];
-    snprintf(line, sizeof(line), "F,fota,staged,%s,%s", ver_str,
-             APP_VERSION_STRING);
-    data_send_line(line);
-
-    char msg[64];
-    snprintf(msg, sizeof(msg), "fota: %s -> %s, rebooting",
-             APP_VERSION_STRING, ver_str);
-    alert_enqueue(msg, 0);
-    alert_send_standalone();
-
-    /* The radio is still up: what the backlog holds goes now, since the RAM
-     * it is in does not survive the restart. */
-    if (CONFIG_APP_DATABUF_REBOOT_DRAIN_S > 0) {
-        data_send_logs(RESPONSE_TIMEOUT_MS, 4);
-        databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_REBOOT_MS, NULL);
+    if (!manual && key_on()) {
+        /* Staged, but the car has been started since the download began (or
+         * during its last second).  MCUboot swaps at the next boot whenever
+         * that is; the reboot waits for a settled key-off, and neither the
+         * server line nor the alert goes out until it happens. */
+        LOG_INF("update to %s staged — reboot held, key on", ver_str);
+        s_reboot_owed = true;
+        s_owed_ver = available;
+        led_idle();
+        if (gnss_stopped) gnss_resume();
+        return 0;
     }
 
-    led_all_off();
-    modem_power_off();
-    k_msleep(200);
-    reboot_now();
-
+    apply_staged(available);
     return 1;   /* not reached */
+}
+
+/* Key-off, from the main loop: wait out the settle with the radio up, then
+ * make the check.  Returns true when the key came back on, so the caller
+ * resumes driving at once; the update stays pending for the next key-off.
+ * Waits only when a check or a held reboot would actually run afterwards, so
+ * an ordinary key-off does not stay awake. */
+static bool keyoff_wait_worthwhile(void)
+{
+    if (IS_ENABLED(CONFIG_APP_FOTA_INHIBIT) || CONFIG_APP_FOTA_KEYOFF_SETTLE_S <= 0 ||
+        s_manual || disable_requested || install_pending()) {
+        return false;
+    }
+    if (s_cancelled) {
+        return false;
+    }
+    if (!s_reboot_owed) {
+        int reg = modem_get_network_status();
+
+        if ((!s_forced && !s_boot_check) || FOTA_HOST[0] == '\0' ||
+            (s_next_check_ms != 0 && k_uptime_get() < s_next_check_ms) ||
+            (reg != 1 && reg != 5)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool fota_keyoff_service(void)
+{
+    int64_t limit = k_uptime_get() +
+                    2 * (int64_t)CONFIG_APP_FOTA_KEYOFF_SETTLE_S * 1000;
+
+    fota_key_note(ignition_read() == 0);
+    if (keyoff_wait_worthwhile()) {
+        /* The key was on until the record that just went. */
+        s_key_on_ms = k_uptime_get();
+        while (k_uptime_get() < limit) {
+            k_sleep(K_SECONDS(1));
+            watchdog_kick();
+            bool ign = ignition_read() == 0;
+
+            fota_key_note(ign);
+            if (ign) {
+                s_key_on_ms = k_uptime_get();
+                return true;
+            }
+            /* An engine seen running without the line (a battery still
+             * above the running threshold) only restarts the clock. */
+            if (key_settled()) {
+                break;
+            }
+            if (!keyoff_wait_worthwhile()) {
+                break;
+            }
+        }
+    }
+    return fota_check(FOTA_CTX_AWAKE) == -ECANCELED;
 }
 
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
@@ -1039,7 +1264,8 @@ int fota_install_download(uint32_t available)
              CONFIG_APP_FOTA_PORT);
 
     int err = download_image(k_uptime_get() +
-                             (int64_t)CONFIG_APP_FOTA_DOWNLOAD_TIMEOUT_S * 1000);
+                         (int64_t)CONFIG_APP_FOTA_DOWNLOAD_TIMEOUT_S * 1000,
+                         false);
 
     if (err == 0) {
         note_staged_attempt(available);
@@ -1072,5 +1298,7 @@ void fota_verdict_on_boot(void) { }
 void fota_report_flush(void)    { }
 bool fota_report_pending(void)  { return false; }
 int  fota_check(enum fota_ctx ctx) { ARG_UNUSED(ctx); return 0; }
+bool fota_keyoff_service(void) { return false; }
+void fota_key_note(bool on) { ARG_UNUSED(on); }
 
 #endif /* CONFIG_APP_FOTA */

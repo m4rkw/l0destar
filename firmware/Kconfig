@@ -747,6 +747,35 @@ config APP_FOTA_RETRY_HOLDOFF_S
 	  fresh download attempt.  Doubles per consecutive failure, up to 8x.
 	  A bare `fota` command overrides it.
 
+config APP_FOTA_KEYOFF_SETTLE_S
+	int "Key-off settle before an update installs (seconds)"
+	default 300
+	range 0 3600
+	help
+	  A stop in traffic reads like a key-off, and an update stops
+	  telemetry for minutes and reboots at the end.  A pending update
+	  therefore waits until the key (ignition line and engine running)
+	  has stayed off this long.  The unit stays awake with the radio up
+	  while it waits (at most twice this), and if the key comes back on,
+	  or comes on during the download, the download is cancelled without
+	  counting as a failure and the update waits for the next key-off.
+	  A staged image never reboots with the key on.  The manual `fota`
+	  command ignores it.  0 = start at key-off, as before.
+
+config APP_FOTA_CANCEL_CYCLE_S
+	int "Key cycle that cancels a pending update (seconds)"
+	default 10
+	range 0 120
+	help
+	  A pending update (settling, downloading, or a staged reboot held)
+	  is cancelled from the driver's seat by turning the key on and off
+	  again within this time, or by turning it on and leaving it on
+	  longer than this.  After a quick cycle nothing restarts it, whatever
+	  the server advertises, until a key-on longer than this has ended: the
+	  next genuine key-off after a drive.  A staged image stays staged and
+	  is not rebooted into until then.  The manual `fota` command ignores
+	  it.  0 = no gesture.
+
 config APP_FOTA_MANIFEST_TIMEOUT_S
 	int "Manifest request timeout (seconds)"
 	default 25
@@ -1393,7 +1422,7 @@ config APP_ENGINE_RUNNING_MV
 
 config APP_BACKUP_SUPPLY
 	bool "Inline battery backup module fitted"
-	default y if APP_BOARD_L0DESTAR_V5_0P2 || APP_BOARD_L0DESTAR_V5_0P3
+	default y if APP_BOARD_L0DESTAR_V5_0P2 || APP_BOARD_V5_0_LAYOUT
 	default n
 	help
 	  The l0destar inline battery backup holds the tracker's supply at

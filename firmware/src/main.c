@@ -943,6 +943,7 @@ void movement_reset(void)
 static void handle_ignition_state(void)
 {
     ignition = (char)ignition_read();
+    fota_key_note(ignition == 0);       /* driver cancel gesture */
     if (ignition == 0) {                /* 0 = on (active low) */
         hw_gnss_backup_hold_clear();
     }
@@ -4318,9 +4319,15 @@ int main(void)
                  * would happen an hour later on a colder battery, and only
                  * if the unit still had an engine-off interval to wake on.
                  * A no-op with nothing pending — no traffic on an ordinary
-                 * key off. */
-                fota_check(FOTA_CTX_AWAKE);
-                s_state = STATE_SLEEP;
+                 * key off.  Not at once: a stop in traffic reads the same, so
+                 * with an update pending this waits out
+                 * APP_FOTA_KEYOFF_SETTLE_S, and drives on if the key returns. */
+                if (fota_keyoff_service()) {
+                    gnss_resume();
+                    s_state = STATE_IDLE;
+                } else {
+                    s_state = STATE_SLEEP;
+                }
             } else if (!engine_running && !s_coasting) {
                 s_state = STATE_IGNITION_SLEEP;
             } else {
