@@ -10,6 +10,7 @@
 # CONFIG_APP_BOARD_L0DESTAR_V4_0=y      (v3.4 + external u-blox MAX-M10S GNSS)
 # CONFIG_APP_BOARD_L0DESTAR_V4_0P1=y    (first v4.0 prototype)
 # CONFIG_APP_BOARD_L0DESTAR_V5_0P2=y    (on-board battery backup, GPIO expander)
+# CONFIG_APP_BOARD_L0DESTAR_V5_0P3=y    (v5.0p2 without the expander)
 # CONFIG_APP_BOARD_L0DESTAR_V3_4=y      (default)
 # CONFIG_APP_BOARD_L0DESTAR_V3_3=y
 # CONFIG_APP_BOARD_L0DESTAR_V3_2=y

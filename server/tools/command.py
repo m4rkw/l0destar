@@ -36,6 +36,7 @@ Settings the server acts on, applied immediately and never sent to the device:
     gnss_off_hour_from=0-23
     gnss_off_hour_to=0-23
     leds=0|1               device status LEDs on/off
+    disable_unit=0|1       shut the unit down until it is reset (one shot)
     alert_dropout_s=<s>    alert when a drive's records stop for this long
                            (0 = off, else 5-3600, default 30)
     alert_dropout_priority=-2..2   Pushover priority of dropout alerts (0)

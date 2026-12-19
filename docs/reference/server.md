@@ -153,6 +153,7 @@ Each device's settings live in its `device` row. The first four are sent to the 
 | `gnss_bk_hour_from` | `0` | `gnss_bk_hour_from=<hour>`, or `gwbf` | Start of the backup-power window (0-23, server local time; may wrap midnight). Used when `gnss_bk_window` is 1. |
 | `gnss_bk_hour_to` | `7` | `gnss_bk_hour_to=<hour>`, or `gwbt` | End of the backup-power window (0-23). No window when equal to the start. |
 | `leds` | `1` | `leds=0` or `leds=1`, or `le` | Whether the tracker's status LEDs may light (1) or stay all dark (0). Sent on every reply as `le=`, after `gw=`. |
+| `disable_unit` | `0` | `disable_unit=1`, or `du` | Shuts the tracker down until it is reset. One shot: the server clears it when the tracker confirms. Migration `2026-12-17_disable_unit.sql`. |
 | `alert_dropout_s` | `30` | `alert_dropout_s=<s>` (or `default`) | Seconds without a record in a drive (ignition on before and after) that raises a dropout alert; `0` = off, otherwise 5-3600. Server only; never sent to the unit. Migration `2026-11-21_dropout_reset_alerts.sql` adds it and the next three. |
 | `alert_dropout_priority` | `0` | `alert_dropout_priority=<-2..2>` | Pushover priority of dropout alerts. |
 | `alert_reset` | `1` | `alert_reset=0` or `1` | Alert when a record reports a watchdog or CPU-lockup reset. |

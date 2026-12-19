@@ -13,6 +13,7 @@
 #include "app.h"
 #include "backup_log.h"
 #include "cmd_merge.h"
+#include "disable_core.h"
 #include "hw_domain.h"
 #include "hw_ident_core.h"
 #include "imu_gate.h"
@@ -1250,6 +1251,8 @@ static void reply_take_tunables(char *cmd)
     }
 }
 
+bool disable_requested;
+
 /* What a reply says, "1,<interval>,<movement_alarm>[,cmd]", applied. */
 static void reply_apply(const char *resp)
 {
@@ -1300,6 +1303,10 @@ static void reply_apply(const char *resp)
         }
         if (matched == 3) {
             reply_take_tunables(cmd);
+        }
+        /* du=1: shut down (main.c takes it up between states). */
+        if (matched == 3 && disable_take_du(cmd)) {
+            disable_requested = true;
         }
         if (matched == 3 && cmd[0]) {
             pending_cmd_add(cmd);

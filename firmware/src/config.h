@@ -92,6 +92,21 @@
  * still in the backlog; it went out at 08:59.  Matches the default tilt poll,
  * so a unit polling for tilt anyway wakes no more often. */
 #define RESEND_POLL_S               30
+/* A parked delivery that went unanswered with the modem still registered is
+ * tried again in the sleep loop: see parked_retry_core.h. */
+#define PARKED_RETRY_S              CONFIG_APP_PARKED_DELIVERY_RETRY_S
+#ifdef CONFIG_APP_PARKED_DELIVERY_RETRY_SPACING_S
+#define PARKED_RETRY_SPACING_S      CONFIG_APP_PARKED_DELIVERY_RETRY_SPACING_S
+#else
+#define PARKED_RETRY_SPACING_S      60
+#endif
+#ifdef CONFIG_APP_PARKED_DELIVERY_BACKOFF_MIN
+#define PARKED_BACKOFF_MIN          CONFIG_APP_PARKED_DELIVERY_BACKOFF_MIN
+#else
+#define PARKED_BACKOFF_MIN          ""
+#endif
+/* An attempt this close to the timed report is left to it. */
+#define PARKED_BACKOFF_SKIP_S       60
 #define GPS_FIX_TIMEOUT_MS          CONFIG_APP_GPS_FIX_TIMEOUT_MS
 #define GPS_COLD_FIX_TIMEOUT_MS     CONFIG_APP_GPS_COLD_FIX_TIMEOUT_MS
 /* The fix wait for a record that must go out regardless (force_record):

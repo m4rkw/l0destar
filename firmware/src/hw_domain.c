@@ -533,6 +533,12 @@ int hw_domain_init(void)
 	(void)io_exp_init(io_exp_setup_for(IS_ENABLED(CONFIG_APP_BOARD_HAS_CAN),
 					   IS_ENABLED(CONFIG_APP_BOARD_HAS_KLINE)));
 #endif
+#ifndef CONFIG_APP_BOARD_HAS_IO_EXPANDER
+	/* The backup supply's sense on a pin (v5.0p3): an input from the start. */
+	if (PIN_BCKP_RAIL_ST >= 0) {
+		gpio_pin_configure(hw_gpio0, PIN_BCKP_RAIL_ST, GPIO_INPUT);
+	}
+#endif
 
 	/* v4.0: the backup supply is up from boot, through sleep, until
 	 * APP_GNSS_BACKUP_OFF_UTC_HOUR if that is set, and comes back with the

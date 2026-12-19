@@ -1903,7 +1903,7 @@ def _notify_report(device, title, body):
 # -- response ----------------------------------------------------------------
 
 def build_response(device, database, log, firmware_version=None, gate=None,
-                   install_checkin=False):
+                   install_checkin=False, disable_ack=False):
     """Build the reply the device reads after a successful send.
 
     Format: ``1,<interval>[,<movement_alarm>][,<commands>][,backup=<n>][,fota=<v>]``.
@@ -1939,6 +1939,14 @@ def build_response(device, database, log, firmware_version=None, gate=None,
         from .firmware import install_version
         im = install.token(device, install_version(device))
         return '%s,%s' % (response, im or 'im=0')
+    # The reply to F,off: nothing after the head, so queued commands are not
+    # spent on a unit that is powering down.
+    if disable_ack:
+        return response
+    # Disable unit: nothing but du=1, so no command is handed to a unit that
+    # is about to shut down.  It answers F,off, which clears the column.
+    if device.get('disable_unit'):
+        return response + ',du=1'
     im = install.token(device)
     if im:
         response += ',' + im
@@ -2112,6 +2120,7 @@ def process_lines(device, lines, ip, database, log):
 
     processed = 0
     install_checkin = False
+    disable_ack = False
     booted = False        # a record said the unit has just started
     boot_wall = None      # worked out on the first L, line, if any
     for line in lines:
@@ -2135,6 +2144,14 @@ def process_lines(device, lines, ip, database, log):
                 else:
                     log.warning('unparsed fota line from %s: %r',
                                 device['imei'], line)
+            elif line == 'F,off':
+                # The unit got du=1 and is shutting down: one shot, so that it
+                # runs normally after its next reset.
+                database.query('UPDATE `device` SET `disable_unit` = 0 '
+                               'WHERE `id` = %s', (device['id'],))
+                record_setting_changes(database, device, [('disable_unit', 0)])
+                log.info('%s is shutting down (disabled)', device['imei'])
+                disable_ack = True
             elif line.startswith('F,im,'):
                 # Installation mode:  F,im,<seq>,<status>[,<version>]
                 install_checkin = True
@@ -2216,4 +2233,5 @@ def process_lines(device, lines, ip, database, log):
         return reply_policy.gate.full(device['id'], tail, boot=booted)
 
     return build_response(device, database, log, firmware_version=available,
-                          gate=gate, install_checkin=install_checkin)
+                          gate=gate, install_checkin=install_checkin,
+                          disable_ack=disable_ack)

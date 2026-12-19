@@ -470,6 +470,7 @@ def summary(device, database=None, log=None):
         'gnss_bk_hour_to': (7 if device.get('gnss_bk_hour_to') is None
                             else device['gnss_bk_hour_to']),
         'leds': 0 if device.get('leds') == 0 else 1,
+        'disable_unit': 1 if device.get('disable_unit') else 0,
         # Alerts the server raises itself, as effective values: a dropout
         # (seconds without data in a drive, 0 = off) and a watchdog reset.
         **{column: default if device.get(column) is None else device[column]

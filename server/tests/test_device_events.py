@@ -430,6 +430,8 @@ def test_command_parts():
     ('gnss_off_hour_to', 7, 'GNSS backup off window ends at 07:00'),
     ('leds', 1, 'LEDs on'),
     ('leds', 0, 'LEDs off'),
+    ('disable_unit', 1, 'Unit disable requested'),
+    ('disable_unit', 0, 'Unit disable cleared'),
     ('interval_schedule', '[{"days":[0],"from":"00:00","to":"00:00","int":600}]',
      'Report schedule set (1 rule)'),
     ('interval_schedule', '[{"days":[0]},{"days":[1]}]', 'Report schedule set (2 rules)'),

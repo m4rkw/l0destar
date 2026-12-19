@@ -494,6 +494,8 @@ def setting_text(column, value):
         return 'GNSS backup off window on backup power ends at %02d:00' % value
     if column == 'leds':
         return 'LEDs ' + on
+    if column == 'disable_unit':
+        return 'Unit disable ' + ('requested' if value else 'cleared')
     if column == 'alert_dropout_s':
         return ('Dropout alert threshold set to %d s' % value if value
                 else 'Dropout alerts disabled')

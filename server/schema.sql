@@ -111,6 +111,10 @@ CREATE TABLE `device` (
   -- dark.  Sent in every reply as le=<0|1>, straight after gw=.
   `leds`               TINYINT(1)       NOT NULL DEFAULT 1,
 
+  -- Shut the unit down until it is reset.  While set, replies carry du=1; the
+  -- unit answers F,off, which clears it (one shot).
+  `disable_unit`       TINYINT(1)       NOT NULL DEFAULT 0,
+
   -- Alerts the server raises from the records it stores (never sent to the
   -- unit).  alert_dropout_s: seconds without a record in a drive (ignition on
   -- before and after) that raises a dropout alert, 0 = off, else 5-3600.

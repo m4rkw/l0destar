@@ -42,6 +42,7 @@ Settings live in the tracker's RAM. After a restart, until the first reply arriv
 | Backup interval | `backup=` | `device.backup_int` | `0` | Seconds between timed reports while the backup supply (the inline module, or the one on a v5.0p2 board) is carrying the tracker; `0` means the engine-off interval applies then too. Set with `backup_interval=<seconds>` or `backup` in `POST /api/1.0/config`; see [Reporting interval on backup power](../deployment/configuration.md#reporting-interval-on-backup-power) |
 | Movement alarm | `<ma>` | `device.movement_alarm` | `1` | Stored, synced and reported, but not acted on by firmware 0.4.x |
 | Device LEDs | `le=` | `device.leds` | `1` | `1` lets the status LEDs light, `0` keeps them all dark. Sent on every reply straight after `gw=`; set with `leds=<0\|1>` or `le` in `POST /api/1.0/config` |
+| Disable unit | `du=1` | `device.disable_unit` | `0` | Shuts the unit down (everything off, nRF System OFF, no wake source) until a reset; it confirms with `F,off`, which clears the flag. Set with `disable_unit=1` or `du` in `POST /api/1.0/config` |
 | Dropout alert | none (server only) | `device.alert_dropout_s`, `alert_dropout_priority` | `30`, `0` | A Pushover alert when a record in a drive (ignition on in it and in the one before) comes more than this many seconds after the previous one: `<name> dropout: <N> s without data (HH:MM:SS-HH:MM:SS)`. `0` turns it off, otherwise 5-3600. At most one alert per device per 10 minutes, but every dropout is in the event log. Priority is Pushover's, -2 to 2. Set with `alert_dropout_s=<s>` / `alert_dropout_priority=<n>` (`default` restores) or the same names in `POST /api/1.0/config` |
 | Watchdog reset alert | none (server only) | `device.alert_reset`, `alert_reset_priority` | `1`, `0` | A Pushover alert when a record reports a watchdog or CPU-lockup reset (`rst=` containing `wdt` or `lockup`, not plain `sw` or `pin`): `<name> reset: watchdog`, with `, <N> s without data` when the previous record was in the same drive. A reset record raises this alert only, never a dropout alert too. Set with `alert_reset=<0\|1>` / `alert_reset_priority=<n>` or the same names in `POST /api/1.0/config` |
 | Runtime tunables | `tu=` | 30 nullable `device` columns, [below](#runtime-tunables) | NULL | Optional overrides of values the firmware is built with. NULL means no override: the unit keeps the value it was built with. Sent on every reply straight after `le=` as `tu=<code>:<value>[;...]` (`tu=-` when none is set) |
@@ -168,6 +169,7 @@ Values must be whole numbers. The alerts themselves are described in [Configure 
 | `gwbf` | `gnss_bk_hour_from` |
 | `gwbt` | `gnss_bk_hour_to` |
 | `le` | `leds` |
+| `du` | `disable_unit` |
 | `isch` | `interval_schedule` (a list of rules or `null`, not a number; see [Reporting schedule](#reporting-schedule)) |
 | `xtt` | `tow_tilt_deg` |
 | `xpi` | `parked_impact_mg` |

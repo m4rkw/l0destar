@@ -19,12 +19,18 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
 #include <zephyr/pm/device.h>
+#include <zephyr/sys/poweroff.h>
+#include <hal/nrf_gpio.h>
+#include <modem/nrf_modem_lib.h>
 
 #include "app.h"
 #include "hw_common.h"
 #include "hw_domain.h"
 #include "pins.h"
 #include "install.h"
+#include "disable_core.h"
+#include <limits.h>
+#include "parked_retry_core.h"
 #include "stream_batch.h"
 #include "backup_pwr.h"
 #include "io_exp.h"
@@ -1607,6 +1613,11 @@ static void do_sleep(void)
 
     report_owed_set(&resend_owed, false);
 
+    /* The retry of an unanswered parked delivery (parked_retry_core.h). */
+    struct parked_retry park_retry = { .active = false };
+    /* ...and the attempts after that window, with the modem down between. */
+    struct parked_backoff park_bo = { .active = false };
+
     /* A modem that is up, unregistered and still inside its search window
      * is left to it, with the report owed, rather than powered off: the
      * boot that could not register with the key off comes in this way, and
@@ -1624,6 +1635,12 @@ static void do_sleep(void)
          * typically, and the ignition-off record is in the backlog. */
         report_owed_set(&resend_owed, true);
         resend_owed_ms = k_uptime_get();
+    } else if (PARKED_RETRY_S > 0 && modem_is_registered() &&
+               databuf_count() > 0 && !disable_requested && !install_pending()) {
+        /* Registered, but what was sent went unanswered (a weak cell): keep
+         * the radio up and send the backlog again from the loop below. */
+        parked_retry_start(&park_retry, k_uptime_get(), PARKED_RETRY_S,
+                           PARKED_RETRY_SPACING_S);
     } else {
         LOG_INF("sleep: modem down");
         modem_sleep();
@@ -1656,6 +1673,8 @@ static void do_sleep(void)
         s_saved_loop_interval = g_settings.loop_interval;
     }
 
+    /* The stay's start, which the later parked attempts are timed from. */
+    const int64_t stay_anchor_ms = k_uptime_get();
     int telemetry_remaining = telemetry_interval_once();
 
     /* Uptime at which the timed report now in progress woke the unit, 0 when
@@ -1697,7 +1716,7 @@ static void do_sleep(void)
 
         /* Installation mode asked for by a reply during the last pass: the
          * main loop takes it up. */
-        if (install_pending()) {
+        if (install_pending() || disable_requested) {
             console_resume();
             atomic_set(&s_report_owed, 0);
             s_state = STATE_IDLE;
@@ -1714,6 +1733,12 @@ static void do_sleep(void)
             sleep_secs = TOW_POLL_S;   /* slow-tilt poll cadence */
         if (resend_owed && sleep_secs > RESEND_POLL_S)
             sleep_secs = RESEND_POLL_S;   /* notice the registration */
+        int retry_wait_s = parked_retry_wait_s(&park_retry, k_uptime_get());
+        if (retry_wait_s > 0 && sleep_secs > retry_wait_s)
+            sleep_secs = retry_wait_s;    /* the next retry, or the window's end */
+        int bo_wait_s = parked_backoff_wait_s(&park_bo, k_uptime_get());
+        if (bo_wait_s > 0 && sleep_secs > bo_wait_s)
+            sleep_secs = bo_wait_s;       /* the next later attempt */
         int modem_check_s = modem_awake_check_s();
         if (modem_check_s > 0 && sleep_secs > modem_check_s)
             sleep_secs = modem_check_s;
@@ -1784,7 +1809,9 @@ static void do_sleep(void)
                      !atomic_get(&s_ign_int_flag) &&
                      !atomic_get(&s_accel_int_flag) &&
                      !resend_owed && !backup_wake && !restore_wake &&
-                     !bkp_changed() &&
+                     !park_retry.active && !bkp_changed() &&
+                     !(park_bo.active &&
+                       k_uptime_get() >= park_bo.at_ms[park_bo.next]) &&
                      !(report_interval() > 0 &&
                        telemetry_remaining - elapsed <= 0);
         if (!quiet) {
@@ -2186,7 +2213,7 @@ static void do_sleep(void)
                  * whether or not the connect actually registered — unless
                  * a timed report is still owed on it, which the next pass
                  * sends first. */
-                if (sleep_modem_release(modem_raised, resend_owed)) {
+                if (sleep_modem_release(modem_raised, resend_owed || park_retry.active)) {
                     transport_teardown();
                     modem_sleep();
                 }
@@ -2263,6 +2290,85 @@ static void do_sleep(void)
             }
 
             accel_read_baseline();
+        }
+
+        /* --- parked delivery retry --- */
+        switch (parked_retry_poll(&park_retry, k_uptime_get(),
+                                  modem_is_registered(), databuf_count(),
+                                  PARKED_RETRY_SPACING_S)) {
+        case PARKED_RETRY_SEND: {
+            int64_t p0 = k_uptime_get();
+
+            databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_PARKED_MS, drain_woken);
+            transport_close();
+            /* Time spent here is not in `elapsed`: take it off the timed
+             * countdown so the report stays where the key-off put it. */
+            if (telemetry_remaining > 0) {
+                telemetry_remaining -= (int)((k_uptime_get() - p0) / 1000);
+            }
+            break;
+        }
+        case PARKED_RETRY_LOST:
+            /* Registration gone: the unregistered handling takes it from
+             * here, and sends on the registration. */
+            report_owed_set(&resend_owed, true);
+            resend_owed_ms = k_uptime_get();
+            break;
+        case PARKED_RETRY_EXPIRED: {
+            int gaps[PARKED_BACKOFF_MAX];
+            int ng = parked_backoff_parse(PARKED_BACKOFF_MIN, gaps,
+                                          PARKED_BACKOFF_MAX);
+
+            parked_backoff_start(&park_bo, stay_anchor_ms, PARKED_RETRY_S,
+                                 gaps, ng);
+            if (!park_bo.active) {
+                LOG_WRN("%d record%s still unanswered after %d s of retries — "
+                        "modem off until the next timed report", databuf_count(),
+                        databuf_count() == 1 ? "" : "s", PARKED_RETRY_S);
+            }
+            break;
+        }
+        default:
+            break;
+        }
+
+        /* --- later parked attempts: the modem is down, so each brings it
+         * up for one registration try, delivers the backlog (no new record)
+         * and goes down again below.  Failing to register counts as a failed
+         * attempt; nothing is owed on it, so the timed report is not pulled
+         * forward by a late registration. */
+        enum parked_backoff_act bo_act =
+            parked_backoff_poll(&park_bo, k_uptime_get(), databuf_count(),
+                                report_interval() > 0 ? telemetry_remaining
+                                                      : INT_MAX,
+                                PARKED_BACKOFF_SKIP_S);
+
+        if (bo_act == PARKED_BACKOFF_ATTEMPT || bo_act == PARKED_BACKOFF_LAST) {
+            int64_t p0 = k_uptime_get();
+            int reg = modem_get_network_status();
+
+            watchdog_kick();
+            if (reg != 1 && reg != 5) {
+                modem_connect();
+            }
+            modem_raised = true;
+            if (modem_is_registered()) {
+                databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_PARKED_MS,
+                                drain_woken);
+                transport_close();
+            }
+            if (bo_act == PARKED_BACKOFF_LAST && databuf_count() > 0) {
+                LOG_WRN("%d record%s still unanswered after the last parked "
+                        "attempt — modem off until the next timed report",
+                        databuf_count(), databuf_count() == 1 ? "" : "s");
+            }
+            if (telemetry_remaining > 0) {
+                telemetry_remaining -= (int)((k_uptime_get() - p0) / 1000);
+            }
+        } else if (bo_act == PARKED_BACKOFF_EXHAUSTED) {
+            LOG_WRN("%d record%s still unanswered, later parked attempts "
+                    "dropped — modem off until the next timed report",
+                    databuf_count(), databuf_count() == 1 ? "" : "s");
         }
 
         /* --- owed timed report --- */
@@ -2600,11 +2706,15 @@ static void do_sleep(void)
         }
 
 pass_end:
+        /* A timed report that got the backlog through ends the retry. */
+        if (park_retry.active && databuf_count() == 0) {
+            park_retry.active = false;
+        }
         /* power modem back off if any alert or telemetry path woke it —
          * except with a timed report owed on a search still inside its
          * window, or on a registration that has just arrived: the next
          * pass, at most RESEND_POLL_S away, sends it first */
-        if (sleep_modem_release(modem_raised, resend_owed)) {
+        if (sleep_modem_release(modem_raised, resend_owed || park_retry.active)) {
             console_resume();
             transport_teardown();
             modem_sleep();
@@ -2844,6 +2954,12 @@ static void do_ignition_sleep(void)
             console_resume();
             crash_check();
         }
+        if (disable_requested) {
+            console_resume();
+            ign_sleep_leave(down, accel_low);
+            s_state = STATE_IDLE;       /* the main loop shuts down */
+            return;
+        }
 #if IS_ENABLED(CONFIG_APP_KLINE_OBD)
         /* While awake only: the session is closed for the wait, and each
          * report opens one of its own. */
@@ -2996,7 +3112,7 @@ static void do_ignition_sleep(void)
 
                 /* Or asked for installation mode: the main loop takes it up.
                  * The same way out for an engine the record found running. */
-                if (install_pending() || engine_running) {
+                if (install_pending() || disable_requested || engine_running) {
                     ign_sleep_leave(down, accel_low);
                     s_state = STATE_IDLE;
                     return;
@@ -3062,6 +3178,37 @@ static void read_imei(void)
     }
 }
 
+/* Every part of the board into its off state and every interrupt off, for
+ * installation mode and for a disabled unit.  Safe on hardware already off. */
+static void park_board_off(void)
+{
+    atomic_set(&s_report_owed, 0);
+    crash_irq_disable();
+    accel_irq_disable();        /* INT1 off, routing cleared ... */
+    accel_power_down();         /* ... and both sensors in power-down */
+    bkp_irq_disable();
+    ign_irq_disable();
+    hw_can_power_off();
+#if IS_ENABLED(CONFIG_APP_KLINE_OBD)
+    obd_close();                /* StopCommunication before the rails go */
+#endif
+    proge_mode_off();
+    hw_aux_power_off();
+    hw_domain_all_off();
+    hw_gnss_backup_drop();
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
+    extio_set(1, false);
+    extio_set(2, false);
+#endif
+    led_all_off();
+    led_enable(false);
+#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
+    extflash_park();
+#endif
+    hw_power_shutdown();
+    io_exp_int_clear();
+}
+
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
 /* Installation mode's parking of a board that has had no bring-up: a reset that
  * was not a power-on, during the mode's hour.  The board under the module is
@@ -3108,34 +3255,66 @@ static void install_start(void)
     (void)alert_send_standalone();
     databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_PARKED_MS, NULL);
 
-    atomic_set(&s_report_owed, 0);
-    crash_irq_disable();
-    accel_irq_disable();        /* INT1 off, routing cleared ... */
-    accel_power_down();         /* ... and both sensors in power-down */
-    bkp_irq_disable();
-    ign_irq_disable();
-    hw_can_power_off();
-#if IS_ENABLED(CONFIG_APP_KLINE_OBD)
-    obd_close();                /* StopCommunication before the rails go */
-#endif
-    proge_mode_off();
-    hw_aux_power_off();
-    hw_domain_all_off();
-    hw_gnss_backup_drop();
-#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
-    extio_set(1, false);
-    extio_set(2, false);
-#endif
-    led_all_off();
-    led_enable(false);
-#if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_FLASH)
-    extflash_park();
-#endif
-    hw_power_shutdown();
-    io_exp_int_clear();
+    park_board_off();
     install_run(true);
 }
 #endif
+
+/* -- disable unit ---------------------------------------------------------- */
+
+static bool disable_exchange(const char *line)
+{
+    static char resp[256];      /* static: see s_reply in transport.c */
+
+    watchdog_kick();
+    if (!modem_is_registered()) {
+        (void)modem_connect();
+    }
+    if (transport_send((const uint8_t *)line, strlen(line)) != 0) {
+        k_msleep(2000);
+        return false;
+    }
+    int n = transport_recv_response(resp, sizeof(resp), RESPONSE_TIMEOUT_MS);
+
+    watchdog_kick();
+    return n > 0;
+}
+
+/* The reply said du=1: tell the server, switch everything off and enter nRF
+ * System OFF with no wake source.  Only a reset brings the unit back.  The
+ * watchdog stops with the rest of the chip in System OFF. */
+static FUNC_NORETURN void disable_shutdown(void)
+{
+    console_resume();
+    LOG_INF("disabled by the server: shutting down until reset");
+    gnss_stop();
+    transport_set_streaming(false);
+    if (!modem_is_registered()) {
+        (void)modem_connect();
+    }
+    databuf_deliver(RESPONSE_TIMEOUT_MS, DRAIN_PARKED_MS, NULL);
+    alert_enqueue("unit disabled: shutting down", 0);
+    (void)alert_send_standalone();
+    (void)disable_confirm(disable_exchange);
+
+    watchdog_kick();
+    transport_close();
+    transport_teardown();
+    modem_power_off();
+    (void)nrf_modem_lib_shutdown();
+    watchdog_kick();
+
+    park_board_off();
+    hw_gnss_backup_drop();
+    /* No pull on the ignition sense, and nothing left that can wake. */
+    ignition_sense_hold(false);
+    gpio_pin_configure(hw_gpio0, PIN_IGN_SENSE, GPIO_DISCONNECTED);
+    for (uint32_t pin = 0; pin < 32; pin++) {
+        nrf_gpio_cfg_sense_set(pin, NRF_GPIO_PIN_NOSENSE);
+    }
+    console_suspend();
+    sys_poweroff();
+}
 
 int main(void)
 {
@@ -3498,6 +3677,10 @@ int main(void)
 
     for (;;) {
         watchdog_kick();
+        /* Likewise du=1, from any state. */
+        if (disable_requested) {
+            disable_shutdown();
+        }
 #if IS_ENABLED(CONFIG_APP_INSTALL_MODE)
         /* Asked for by a reply (install.c): taken up here, between states.
          * Returns only if it was refused. */
