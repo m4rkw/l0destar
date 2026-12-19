@@ -535,3 +535,7 @@ def test_hw_merge_keeps_roles_the_report_left_out():
     assert ev.hw_merge('mfw:2.0.5/pm:INA228', old) == \
         'pm:INA228/imu:ASM330LHHX/gn:MAX-M10S/mfw:2.0.5'
     assert ev.hw_merge('pm:INA238', None) == 'pm:INA238'
+    # '-' = not fitted: the role goes (a board swapped to a profile without it)
+    assert ev.hw_merge('io:-/fl:-/pm:INA238', 'pm:INA238/fl:C22817/io:TCA6408A') == 'pm:INA238'
+    assert ev.hardware_text('pm:INA238', 'pm:INA238/io:TCA6408A') == \
+        'Hardware changed: io TCA6408A -> -'

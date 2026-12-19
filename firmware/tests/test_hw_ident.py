@@ -48,6 +48,11 @@ def test_example_string(lib):
         "pm:INA238/imu:ASM330LHHX/fl:C22817/gn:MAX-M10S/mfw:2.0.4"
 
 
+def test_not_fitted_dash_survives(lib):
+    # '-' (part not on this board) must reach the server, which drops the role
+    assert build(lib, [("pm", "INA238"), ("fl", "-"), ("io", "-")]) == "pm:INA238/fl:-/io:-"
+
+
 def test_unknown_parts_leave_no_token_or_separator(lib):
     assert build(lib, [("pm", "INA228"), ("fl", None), ("gn", ""), ("mfw", "2.0.4")]) == \
         "pm:INA228/mfw:2.0.4"

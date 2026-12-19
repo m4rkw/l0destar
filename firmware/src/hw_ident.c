@@ -60,10 +60,15 @@ size_t hw_ident_string(char *buf, size_t size)
 
 		len = hwi_add(buf, size, len, "fl", flash_part(id, sizeof(id)));
 	}
+#else
+	/* Not fitted: '-' clears what the server kept from another profile. */
+	len = hwi_add(buf, size, len, "fl", "-");
 #endif
 	len = hwi_add(buf, size, len, "gn", gnss_hw_part());
 #ifdef CONFIG_APP_BOARD_HAS_IO_EXPANDER
 	len = hwi_add(buf, size, len, "io", io_exp_ok() ? "TCA6408A" : "none");
+#else
+	len = hwi_add(buf, size, len, "io", "-");
 #endif
 	len = hwi_add(buf, size, len, "mfw", s_mfw);
 	return len;

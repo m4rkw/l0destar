@@ -329,10 +329,12 @@ def hw_merge(new, old):
     """The hardware string to keep: the new report's roles over the old ones.
     The unit leaves out a part that has not answered yet (no GNSS on a parked
     wake), so a role missing from new keeps its old value; an explicit 'none'
-    still replaces it.  Known roles in their usual order, then any others.
-    Falls back to new as sent if the merge would not be a valid string."""
+    still replaces it, and '-' (not fitted on this board) drops it.  Known
+    roles in their usual order, then any others.  Falls back to new as sent if
+    the merge would not be a valid string."""
     roles = hw_roles(old)
     roles.update(hw_roles(new))
+    roles = {r: v for r, v in roles.items() if v != '-'}
     known = [code for code, _ in HW_ROLES]
     order = [r for r in known if r in roles] + [r for r in roles if r not in known]
     merged = '/'.join('%s:%s' % (r, roles[r]) for r in order)

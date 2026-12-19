@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.151
+
+- `hw=` now reports a backlog flash or I2C expander the board profile lacks as `fl:-` / `io:-`, so the server drops a part it kept from an earlier profile (a v5.0p3 bench unit still showed v5.0p2's expander). Host tests pass.
+
 ## 0.4.150
 
 - A parked unit whose last delivery went unanswered with the modem still registered (a weak cell) now keeps the radio up and retries the backlog from the sleep loop, so the ignition-off record no longer waits for the next timed report. Builds and host tests pass; not run on hardware.
