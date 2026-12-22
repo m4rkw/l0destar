@@ -32,6 +32,7 @@
 #include <limits.h>
 #include "parked_retry_core.h"
 #include "stream_batch.h"
+#include "fix_search.h"
 #include "backup_pwr.h"
 #include "io_exp.h"
 #if IS_ENABLED(CONFIG_APP_BOARD_HAS_EXTIO)
@@ -2434,6 +2435,8 @@ static void do_sleep(void)
             bool timed_only = !backup_wake && !restore_wake && !owed_now &&
                               !resend_owed && wake_at == 0;
 
+            bool cut_report = backup_wake;
+
             backup_wake = false;
             restore_wake = false;
             report_owed_set(&resend_owed, false);
@@ -2531,15 +2534,30 @@ static void do_sleep(void)
              * network: the backoff counter only advances on those, so the
              * first of them searches, and a movement fix stays wanted. */
             bool registered = modem_is_registered();
-            bool search_gps = registered &&
-                              (s_move_needs_gps ||
-                               (!have_position() && nofix_search_due()));
+            struct fix_search_in fix_in = {
+                .on_backup = s_backup_seen || on_backup,
+                .cut_report = cut_report,
+                .registered = registered,
+                .own_receiver = IS_ENABLED(CONFIG_APP_BOARD_HAS_EXT_GNSS),
+                .wanted = s_move_needs_gps,
+            };
+            /* The back-off counts only the wakes it decides. */
+            fix_in.first_fix_due = registered && !fix_in.on_backup &&
+                                   !fix_in.wanted && !have_position() &&
+                                   nofix_search_due();
+            enum fix_search search = fix_search_for(&fix_in);
+            bool search_gps = search != FIX_SEARCH_NONE;
 
-            if (!registered) {
+            if (!registered && !search_gps) {
                 LOG_INF("no registration — %s",
                         have_position()
                             ? "recording from the stored position for the backlog"
                             : "no position and no network to search for one");
+            }
+
+            /* An alert still waiting does not wait for the search too. */
+            if (search == FIX_SEARCH_BACKUP && registered && alert_count > 0) {
+                alert_send();
             }
 
             int64_t search_started_ms = k_uptime_get();
@@ -2558,7 +2576,15 @@ static void do_sleep(void)
             /* Before report_start() forgets it. */
             data_log_signal_ref(parked_signal_known(), s_smart.rsrp_dbm);
             smart_power_report_start(&s_smart);
-            if (collect_data(ignition) > 0) {
+            if (search == FIX_SEARCH_BACKUP) {
+                /* No fix in the time allowed: the stored position goes. */
+                force_record = true;
+                collect_fix_wait_ms = BACKUP_FIX_WAIT_MS;
+            }
+            int record_len = collect_data(ignition);
+            force_record = false;
+            collect_fix_wait_ms = 0;
+            if (record_len > 0) {
                 wake_rec_id = data_last_rec_id();
                 send_data();
                 /* A wake that found the modem in PSM built this record before

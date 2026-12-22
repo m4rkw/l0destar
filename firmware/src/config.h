@@ -188,8 +188,10 @@
  * and only a reply sets it.  0 = the engine-off interval applies. */
 #ifdef CONFIG_APP_BACKUP_SUPPLY
 #define BACKUP_LOOP_INTERVAL        CONFIG_APP_BACKUP_LOOP_INTERVAL
+#define BACKUP_FIX_WAIT_MS          (CONFIG_APP_BACKUP_FIX_WAIT_S * 1000)
 #else
 #define BACKUP_LOOP_INTERVAL        0
+#define BACKUP_FIX_WAIT_MS          0
 #endif
 
 /* -- ignition wake from sleep ---------------------------------------------- */

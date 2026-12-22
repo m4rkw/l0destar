@@ -419,6 +419,7 @@ Set `APP_TRACCAR` to report to a [Traccar](https://www.traccar.org) server with 
 | `APP_BACKUP_MIN_MV` | int | `8500` | Lower edge of the backup band; below it the reading is a flat supply again (the pack's own undervoltage lockout has tripped) |
 | `APP_BACKUP_MAX_MV` | int | `9700` | Upper edge of the backup band. The module delivers 9.6V less a diode drop, 8.8-9.3V with load; keep this below anything a resting car battery can show |
 | `APP_BACKUP_LOOP_INTERVAL` | int | `0` | Seconds between timed reports while the backup module is carrying the tracker, from boot until the first server reply sets the server's own (`backup_int`, sent as `backup=`). 0 means the engine-off interval applies on backup power too. See [Reporting interval on backup power](../deployment/configuration.md#reporting-interval-on-backup-power) |
+| `APP_BACKUP_FIX_WAIT_S` | int | `90` | Longest a timed report on backup power searches for a fix before it goes from the stored position (15 to 600). Every timed report on backup power searches; the one announcing the cut does not |
 
 ### Movement, impact and tow detection
 

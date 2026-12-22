@@ -1,0 +1,10 @@
+*.lck
+*.gbr
+*.drl
+*.gbrjob
+.DS_Store
+*.zip
+.history/*
+*.pyc
+runs/*
+*.csv

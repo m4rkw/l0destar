@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.155
+
+- Every timed report on backup power now searches for a fresh fix. With the car's supply cut there is no ignition or OBD signal, so a moved car could go on reporting its stored position.
+  - `APP_BACKUP_FIX_WAIT_S` (default 90) limits the search; with no fix the report goes from the stored position.
+  - The report that announces the cut still goes at once. Out of coverage, boards with their own GNSS receiver search and keep the fix in the backlog.
+  - Status: run on a v5.0 board on its backup cell, two timed reports, a fresh fix in each. The no-fix fallback and the out-of-coverage case are not yet run on hardware.
+
 ## 0.4.154
 
 - A pending update no longer starts, or reboots, while the car may be about to move. Host-tested / build-checked; not yet seen in the field.
