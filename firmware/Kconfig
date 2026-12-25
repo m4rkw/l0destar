@@ -1473,6 +1473,20 @@ config APP_BACKUP_LOOP_INTERVAL
 	  at once whatever this is.  Like the engine-off interval it is held
 	  to APP_NO_SIGNAL_MAX_INTERVAL, a day by default.
 
+config APP_BACKUP_FIX_WAIT_S
+	int "Longest search for a fix by a timed report on backup power (s)"
+	depends on APP_BACKUP_SUPPLY
+	default 90
+	range 15 600
+	help
+	  With the car's supply cut there is no ignition or OBD signal to say
+	  whether the vehicle is moving, so every timed report on backup power
+	  searches for a fix.  One that finds none in this long goes from the
+	  stored position.  A hot start takes about 9 s and an assisted cold
+	  one about 27 s with a view of the sky; indoors every report pays the
+	  whole wait from the cell.  The report that announces the cut does
+	  not search.
+
 # --- accelerometer / movement ----------------------------------------------
 
 config APP_ACC_MOVEMENT_THRESHOLD

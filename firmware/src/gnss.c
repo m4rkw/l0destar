@@ -264,7 +264,8 @@ int gnss_collect(int timeout_ms, struct gnss_fix *out)
     const uint32_t rrc_at_entry = modem_rrc_connected_ms();
     bool cold = !s_have_fix;
 
-    if (cold && timeout_ms >= GPS_FIX_TIMEOUT_MS) {
+    /* A caller's own wait (collect_fix_wait_ms) is kept as it is. */
+    if (cold && timeout_ms >= GPS_FIX_TIMEOUT_MS && collect_fix_wait_ms <= 0) {
         timeout_ms = GPS_COLD_FIX_TIMEOUT_MS;
         LOG_INF("cold start: timeout extended to %ds", timeout_ms / 1000);
     }

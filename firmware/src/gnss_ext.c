@@ -1443,7 +1443,8 @@ int gnss_collect(int timeout_ms, struct gnss_fix *out)
     }
     alert_if_dead();
 
-    if (cold && timeout_ms >= GPS_FIX_TIMEOUT_MS) {
+    /* A caller's own wait (collect_fix_wait_ms) is kept as it is. */
+    if (cold && timeout_ms >= GPS_FIX_TIMEOUT_MS && collect_fix_wait_ms <= 0) {
         timeout_ms = GPS_COLD_FIX_TIMEOUT_MS;
         LOG_INF("cold start: timeout extended to %ds", timeout_ms / 1000);
     }
