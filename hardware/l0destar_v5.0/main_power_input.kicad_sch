@@ -2137,12 +2137,6 @@
 		(uuid "ecfaf60f-c534-4dfb-9a6b-283f13d8d730")
 	)
 	(junction
-		(at 181.61 83.82)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "01cc618b-5430-4ffd-a7f2-79744e60e83a")
-	)
-	(junction
 		(at 63.5 106.68)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -2165,6 +2159,12 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "9485900a-79a9-4468-b001-7c2d5a515328")
+	)
+	(junction
+		(at 181.61 85.09)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "a751f8e3-248f-41b8-a5d9-ce3d0b8d5e47")
 	)
 	(junction
 		(at 78.74 83.82)
@@ -2202,6 +2202,12 @@
 		(color 0 0 0 0)
 		(uuid "e91b28e6-2c50-4089-8edb-c826488cae51")
 	)
+	(junction
+		(at 238.76 85.09)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "f76cd487-5f57-41bd-af4d-1d12b1458154")
+	)
 	(wire
 		(pts
 			(xy 78.74 83.82) (xy 78.74 86.36)
@@ -2211,6 +2217,16 @@
 			(type default)
 		)
 		(uuid "08563e37-cc18-4fa7-a855-48b7bc1610e1")
+	)
+	(wire
+		(pts
+			(xy 181.61 85.09) (xy 181.61 88.9)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0afaa8bc-439c-47f7-abe5-12ad87f2d4f7")
 	)
 	(wire
 		(pts
@@ -2354,6 +2370,16 @@
 	)
 	(wire
 		(pts
+			(xy 238.76 85.09) (xy 246.38 85.09)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "4bed5396-75d6-4040-992f-14f1e78ea54c")
+	)
+	(wire
+		(pts
 			(xy 73.66 60.96) (xy 73.66 63.5)
 		)
 		(stroke
@@ -2394,7 +2420,7 @@
 	)
 	(wire
 		(pts
-			(xy 181.61 83.82) (xy 193.675 83.82)
+			(xy 181.61 85.09) (xy 238.76 85.09)
 		)
 		(stroke
 			(width 0)
@@ -2494,6 +2520,16 @@
 	)
 	(wire
 		(pts
+			(xy 238.76 96.52) (xy 238.76 101.6)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "8faece57-dac5-47f1-a899-5a8cca08134f")
+	)
+	(wire
+		(pts
 			(xy 189.23 138.43) (xy 194.31 138.43)
 		)
 		(stroke
@@ -2574,7 +2610,7 @@
 	)
 	(wire
 		(pts
-			(xy 181.61 83.82) (xy 181.61 88.9)
+			(xy 181.61 83.82) (xy 181.61 85.09)
 		)
 		(stroke
 			(width 0)
@@ -2691,6 +2727,16 @@
 			(type default)
 		)
 		(uuid "e6f4223f-cdda-41dc-bae8-2bb2a1d30973")
+	)
+	(wire
+		(pts
+			(xy 238.76 85.09) (xy 238.76 88.9)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ef939eed-5d85-4d65-a55b-1a84f173587a")
 	)
 	(wire
 		(pts
@@ -2864,7 +2910,7 @@
 	)
 	(global_label "PP12VP"
 		(shape input)
-		(at 193.675 83.82 0)
+		(at 246.38 85.09 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -2874,7 +2920,7 @@
 		)
 		(uuid "72db6868-cf58-45cd-8c51-085d038eb572")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 203.9778 83.82 0)
+			(at 256.6828 85.09 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3570,6 +3616,84 @@
 			(project "l0destar"
 				(path "/4c869692-bd36-4728-928b-8610efd597cf"
 					(reference "S2C3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 238.76 101.6 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "302200b9-3042-4166-9aeb-4783813bd015")
+		(property "Reference" "#PWR061"
+			(at 238.76 107.95 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 238.76 106.68 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 238.76 101.6 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 238.76 101.6 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+			(at 238.76 101.6 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "b7459bfb-08d7-4225-9b20-21acd2a27f46")
+		)
+		(instances
+			(project "l0destar"
+				(path "/4c869692-bd36-4728-928b-8610efd597cf"
+					(reference "#PWR061")
 					(unit 1)
 				)
 			)
@@ -5330,6 +5454,114 @@
 			(project "l0destar"
 				(path "/4c869692-bd36-4728-928b-8610efd597cf"
 					(reference "S2Q3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "CKG57NX7R1H476M500JH:CKG57NX7R1H476M500JH")
+		(at 238.76 91.44 270)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "e9d375f0-23fa-4f96-b374-e50a7302cb50")
+		(property "Reference" "S2C4"
+			(at 242.57 91.4399 90)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "10uF 1210 50V 10% X7R SOFT TERMINATION"
+			(at 242.57 93.9799 90)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Capacitor_SMD:C_1210_3225Metric"
+			(at 238.76 91.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify bottom)
+			)
+		)
+		(property "Datasheet" "https://ds.yuden.co.jp/TYCOMPAS/or/detail?pn=MCJCU32MLB7106KPPDT1&u=M"
+			(at 238.76 91.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "47 µF ±20% 50V Ceramic Capacitor X7R Stacked SMD, 2 J-Lead"
+			(at 238.76 91.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify bottom)
+			)
+		)
+		(property "Manufacturer_Name" "Taiyo Yuden"
+			(at 238.76 91.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify bottom)
+			)
+		)
+		(property "Manufacturer_Part_Number" "MCJCU32MLB7106KPPDT1"
+			(at 238.76 91.44 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify bottom)
+			)
+		)
+		(pin "2"
+			(uuid "ec5ce231-e945-4358-b495-0f6fb0ca278b")
+		)
+		(pin "1"
+			(uuid "c455f5ab-3127-42bc-9ce7-3d7d7f5c7b44")
+		)
+		(instances
+			(project "l0destar"
+				(path "/4c869692-bd36-4728-928b-8610efd597cf"
+					(reference "S2C4")
 					(unit 1)
 				)
 			)

@@ -122,6 +122,7 @@ power.
 - Ignition divider scaled up from 180K/56K to 470K/150K (same ~0.24 ratio),
   cutting its draw from ~51uA to ~19uA at 12V while the ignition is on
 - S4R3 removed to save power by using an internal pullup instead
+- Extra 10uF input capacitor (S2C4) added on the 12V input, see Notes
 
 ## Main connector (S1J1)
 
@@ -162,6 +163,10 @@ thing that uses it. Use genuine branded cells from a reputable source.
 ## Notes
 
  - All caps on the 12V rails must be >= 50V in order to handle transients
+ - S2C4 (10uF, same part as S2C3) was added because a DE-5000 LCR meter
+   indicated only 82uF total on the 12V input. That puts the pessimistic case
+   for the pulse 2a peak right at the edge of what the buck can tolerate, so the
+   extra capacitor is there to restore some margin
  - MCP2518FD with PP3V3\_CAN off - abs max on all I/O is VDD + 0.3V. Firmware
    must drive CAN\_SCK/SDI/CS low or tri-state them before dropping
    CAN\_ENABLE, or the nRF backfeeds the dead rail through the clamp diodes.
@@ -264,6 +269,7 @@ thing that uses it. Use genuine branded cells from a reputable source.
 | S2C1 | 47uF input capacitor | 2220 >= 50V 20% X7R | [CKG57NX7R1H476M500JH](https://uk.farnell.com/tdk/ckg57nx7r1h476m500jh/cap-stacked-47uf-50v-mlcc-2220/dp/3816888) | |
 | S2C2 | 47uF input capacitor | 2220 >= 50V 20% X7R | [CKG57NX7R1H476M500JH](https://uk.farnell.com/tdk/ckg57nx7r1h476m500jh/cap-stacked-47uf-50v-mlcc-2220/dp/3816888) | |
 | S2C3 | 10uF input capacitor | 1210 >= 50V 10% X7R SOFT TERMINATION | [MCJCU32MLB7106KPPDT1](https://uk.farnell.com/taiyo-yuden/mcjcu32mlb7106kppdt1/capacitor-mlcc-10uf-50v-x7r-1210/dp/4666637) | |
+| S2C4 | 10uF input capacitor | 1210 >= 50V 10% X7R SOFT TERMINATION | [MCJCU32MLB7106KPPDT1](https://uk.farnell.com/taiyo-yuden/mcjcu32mlb7106kppdt1/capacitor-mlcc-10uf-50v-x7r-1210/dp/4666637) | Extra margin for pulse 2a, see Notes |
 | S3U1 | INA238 voltage read IC | INA238 10-VSSOP | [INA238AIDGSR](https://www.digikey.co.uk/en/products/detail/texas-instruments/INA238AIDGSR/15857213) | |
 | S3C1 | 2.2uF capacitor | 0603 >= 25V 10% X7R | [GRM188Z71E225KE43D](https://uk.farnell.com/murata/grm188z71e225ke43d/cap-mlcc-2-2uf-x7r-25v-0603/dp/4335731) | |
 | S3C2 | 100nF capacitor | 0402 >= 50V 10% X7R | [GRM155R71H104KE14D](https://uk.farnell.com/murata/grm155r71h104ke14d/cap-0-1-f-50v-10-x7r-0402/dp/2611912) | |
@@ -481,7 +487,7 @@ on which interfaces are fitted. Quantities are per board.
 | All | 2.2uF 0603 capacitor | 7 | 0603 >= 25V 10% X7R | [GRM188Z71E225KE43D](https://uk.farnell.com/murata/grm188z71e225ke43d/cap-mlcc-2-2uf-x7r-25v-0603/dp/4335731) | |
 | All | 4.7uF 0805 capacitor | 2 | 0805 >= 50V 10% X7R | [GRM21BZ71H475KE15K](https://uk.farnell.com/murata/grm21bz71h475ke15k/cap-4-7uf-50v-mlcc-0805/dp/3582887) | |
 | All | 10uF 0603 capacitor | 1 | 0603 >= 10V 20% X7R | [C1608X7R1A106M080AT](https://www.digikey.co.uk/en/products/detail/tdk/C1608X7R1A106M080AT/25595431?s=N4IgTCBcDaIMIEYBsAGAHADQOwCUEEEEUkBZdFfAFRAF0BfIA) | |
-| All | 10uF input capacitor | 3 | 1210 >= 50V 10% X7R SOFT TERMINATION | [MCJCU32MLB7106KPPDT1](https://uk.farnell.com/taiyo-yuden/mcjcu32mlb7106kppdt1/capacitor-mlcc-10uf-50v-x7r-1210/dp/4666637) | |
+| All | 10uF input capacitor | 4 | 1210 >= 50V 10% X7R SOFT TERMINATION | [MCJCU32MLB7106KPPDT1](https://uk.farnell.com/taiyo-yuden/mcjcu32mlb7106kppdt1/capacitor-mlcc-10uf-50v-x7r-1210/dp/4666637) | |
 | All | 22uF 1210 capacitor | 1 | 1210 >= 25V 10% X7R | Any 1210 22uF 25V X7R | Buck output S6C5 |
 | All | 47uF 1210 capacitor | 4 | 1210 >= 10V 20% X7R | [CL32B476MPJNNNE](https://uk.farnell.com/semco/cl32b476mpjnnne/cap-mlcc-47uf-10vdc-x7r-1210/dp/5109745) | |
 | All | 47uF 2220 input capacitor | 2 | 2220 >= 50V 20% X7R | [CKG57NX7R1H476M500JH](https://uk.farnell.com/tdk/ckg57nx7r1h476m500jh/cap-stacked-47uf-50v-mlcc-2220/dp/3816888) | |
