@@ -50771,7 +50771,7 @@
 			(justify right mirror)
 		)
 	)
-	(gr_text "ACC_INT"
+	(gr_text "GNSS_EN"
 		(at 58.32 104.65 90)
 		(layer "B.SilkS")
 		(uuid "ca0fe6d6-f2bb-4949-9ba3-77e3cf0c8547")
@@ -50784,7 +50784,7 @@
 			(justify right mirror)
 		)
 	)
-	(gr_text "GNSS_EN"
+	(gr_text "ACC_INT"
 		(at 60.86 104.65 90)
 		(layer "B.SilkS")
 		(uuid "943cbc01-0f06-4fc5-bbe2-48ebd3aa8b85")
@@ -50797,7 +50797,7 @@
 			(justify right mirror)
 		)
 	)
-	(gr_text "CAN_INT"
+	(gr_text "CAN_SCK"
 		(at 63.4 104.65 90)
 		(layer "B.SilkS")
 		(uuid "549806ed-b227-4d1d-83c2-b787ab9c9832")
@@ -50810,7 +50810,7 @@
 			(justify right mirror)
 		)
 	)
-	(gr_text "CAN_SDO"
+	(gr_text "CAN_SDI"
 		(at 65.94 104.65 90)
 		(layer "B.SilkS")
 		(uuid "476081f4-9c2f-455c-8c86-ed90aaf544be")
@@ -50823,7 +50823,7 @@
 			(justify right mirror)
 		)
 	)
-	(gr_text "CAN_SCK"
+	(gr_text "CAN_INT"
 		(at 68.48 104.65 90)
 		(layer "B.SilkS")
 		(uuid "7966fc70-44ff-4bd3-ae8a-e3a9f75ca5f7")
@@ -50836,7 +50836,7 @@
 			(justify right mirror)
 		)
 	)
-	(gr_text "CAN_SDI"
+	(gr_text "CAN_SDO"
 		(at 71.02 104.65 90)
 		(layer "B.SilkS")
 		(uuid "012b28cf-89e3-4605-83cd-14a593db89f9")
